@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <string>
 
 #include "app.h"
+#include "text.h"
 
 #include <objidl.h>
 #include <gdiplus.h>
@@ -24,30 +26,24 @@ const wchar_t* pick_overlay_face()
     return face;
 }
 
-SizeF measure_text(Graphics& graphics, const std::wstring& text, Font& font)
+const wchar_t* pick_overlay_text_face()
 {
-    RectF layout(0.0f, 0.0f, 4096.0f, 512.0f);
-    RectF bounds(0.0f, 0.0f, 0.0f, 0.0f);
-    StringFormat format;
-    format.SetFormatFlags(StringFormatFlagsNoWrap);
-    format.SetAlignment(StringAlignmentNear);
-    format.SetLineAlignment(StringAlignmentNear);
-    graphics.MeasureString(text.c_str(), static_cast<INT>(text.size()), &font,
-                           layout, &format, &bounds);
-    return SizeF(bounds.Width, bounds.Height);
+    static const wchar_t* face = []() -> const wchar_t* {
+        Gdiplus::FontFamily family(L"Segoe UI Variable Text");
+        if (family.GetLastStatus() == Gdiplus::Ok && family.IsAvailable())
+            return L"Segoe UI Variable Text";
+        return pick_overlay_face();
+    }();
+    return face;
 }
 
-void draw_text(Graphics& graphics, const std::wstring& text, Font& font,
-               const RectF& rect, StringAlignment horizontal, StringAlignment vertical,
-               const Color& color)
+UiFont make_overlay_font(float pixel_size, int weight, const wchar_t* face)
 {
-    SolidBrush brush(color);
-    StringFormat format;
-    format.SetAlignment(horizontal);
-    format.SetLineAlignment(vertical);
-    format.SetFormatFlags(StringFormatFlagsNoWrap);
-    graphics.DrawString(text.c_str(), static_cast<INT>(text.size()), &font,
-                        rect, &format, &brush);
+    UiFont font;
+    font.face = face ? face : L"Segoe UI";
+    font.pixel_size = pixel_size;
+    font.weight = weight;
+    return font;
 }
 
 void add_round_rect(GraphicsPath& path, const RectF& rect, float radius)
@@ -212,42 +208,40 @@ void Overlay::render()
     const float opacity = static_cast<float>(settings.overlay_opacity) / 100.0f;
 
     const wchar_t* face = pick_overlay_face();
+    const wchar_t* text_face = pick_overlay_text_face();
     const float big_px = 34.0f * scale;
-    const float label_px = 10.5f * scale;
-    const float detail_px = 11.0f * scale;
-    Font big_font(face, big_px, FontStyleBold, UnitPixel);
-    Font label_font(face, label_px, FontStyleBold, UnitPixel);
-    Font detail_font(face, detail_px, FontStyleRegular, UnitPixel);
+    const float label_px = 11.5f * scale;
+    const float detail_px = 14.0f * scale;
+    const UiFont big_font = make_overlay_font(big_px, 600, face);
+    const UiFont label_font = make_overlay_font(label_px, 600, text_face);
+    const UiFont detail_font = make_overlay_font(detail_px, 400, text_face);
 
     const std::wstring number = std::to_wstring(stats.current_apm);
     const std::wstring label = paused ? L"PAUSED" : L"APM";
     const std::wstring detail = L"K " + std::to_wstring(stats.keys_in_window) +
                                 L" \u00B7 C " + std::to_wstring(stats.clicks_in_window);
 
-    SizeF number_size;
-    SizeF label_size;
-    SizeF detail_size;
-    {
-        Bitmap measure_bitmap(1, 1, PixelFormat32bppPARGB);
-        Graphics measure_graphics(&measure_bitmap);
-        number_size = measure_text(measure_graphics, number, big_font);
-        label_size = measure_text(measure_graphics, label, label_font);
-        detail_size = measure_text(measure_graphics, detail, detail_font);
-    }
+    const SIZE number_size = text_measure(big_font, number);
+    const SIZE label_size = text_measure(label_font, label);
+    const SIZE detail_size = text_measure(detail_font, detail);
 
     const float pad_x = 8.0f * scale;
     const float pad_y = 4.0f * scale;
     const float gap = 8.0f * scale;
     const float line_gap = 2.0f * scale;
     /* Width follows the actual digit count so 1- and 2-digit values stay tight. */
-    const float reserve_width = number_size.Width;
-    const float column_width = show_breakdown ? std::max(label_size.Width, detail_size.Width)
-                                             : label_size.Width;
+    const float reserve_width = static_cast<float>(number_size.cx);
+    const float column_width = show_breakdown
+                                   ? static_cast<float>(std::max(label_size.cx, detail_size.cx))
+                                   : 0.0f;
     const float column_height = show_breakdown
-                                    ? label_size.Height + line_gap + detail_size.Height
-                                    : label_size.Height;
-    const float content_height = std::max(number_size.Height, column_height);
-    const int pixel_width = std::max(1, static_cast<int>(std::ceil(pad_x * 2.0f + reserve_width + gap + column_width)));
+                                    ? static_cast<float>(label_size.cy + line_gap + detail_size.cy)
+                                    : 0.0f;
+    const float content_height = show_breakdown
+                                     ? std::max(static_cast<float>(number_size.cy), column_height)
+                                     : static_cast<float>(number_size.cy);
+    const float column_extra = show_breakdown ? gap + column_width : 0.0f;
+    const int pixel_width = std::max(1, static_cast<int>(std::ceil(pad_x * 2.0f + reserve_width + column_extra)));
     const int pixel_height = std::max(1, static_cast<int>(std::ceil(pad_y * 2.0f + content_height)));
 
     RECT window_rect{};
@@ -332,7 +326,6 @@ void Overlay::render()
         Graphics graphics(&surface);
         graphics.SetSmoothingMode(SmoothingModeAntiAlias);
         graphics.SetPixelOffsetMode(PixelOffsetModeHighQuality);
-        graphics.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
         graphics.Clear(Color(0, 0, 0, 0));
 
         const float pen_width = std::max(1.0f, scale);
@@ -349,36 +342,89 @@ void Overlay::render()
         graphics.FillPath(&background_brush, &background_path);
         Pen border_pen(Color(scaled_alpha(42, opacity), 255, 255, 255), pen_width);
         graphics.DrawPath(&border_pen, &background_path);
-
-        const Color number_color = paused
-                                       ? Color(scaled_alpha(175, opacity), 255, 255, 255)
-                                       : Color(scaled_alpha(255, opacity), 255, 255, 255);
-        const Color label_color = paused
-                                      ? Color(scaled_alpha(255, opacity), 251, 191, 36)
-                                      : Color(scaled_alpha(255, opacity), 56, 189, 248);
-        const Color detail_color = Color(scaled_alpha(230, opacity), 203, 213, 225);
-
-        const RectF number_rect(pad_x, pad_y, reserve_width, content_height);
-        draw_text(graphics, number, big_font, number_rect,
-                  StringAlignmentNear, StringAlignmentCenter, number_color);
-
-        const float column_x = pad_x + reserve_width + gap;
-        if (show_breakdown) {
-            const float column_y = pad_y + (content_height - column_height) * 0.5f;
-            const RectF label_rect(column_x, column_y, column_width, label_size.Height);
-            const RectF detail_rect(column_x, column_y + label_size.Height + line_gap,
-                                    column_width, detail_size.Height);
-            draw_text(graphics, label, label_font, label_rect,
-                      StringAlignmentNear, StringAlignmentNear, label_color);
-            draw_text(graphics, detail, detail_font, detail_rect,
-                      StringAlignmentNear, StringAlignmentNear, detail_color);
-        } else {
-            const RectF label_rect(column_x, pad_y, column_width, content_height);
-            draw_text(graphics, label, label_font, label_rect,
-                      StringAlignmentNear, StringAlignmentCenter, label_color);
-        }
         graphics.Flush(FlushIntentionSync);
     }
+
+    /* DirectWrite renders grayscale-antialiased glyphs into a black mask DIB;
+       blending that coverage into the premultiplied overlay avoids the GDI+
+       GridFit pixelation while keeping per-pixel alpha intact. */
+    void* mask_bits = nullptr;
+    HBITMAP mask_dib = CreateDIBSection(screen, &bitmap_info, DIB_RGB_COLORS,
+                                        &mask_bits, nullptr, 0);
+    HDC mask_dc = mask_dib ? CreateCompatibleDC(screen) : nullptr;
+    if (mask_dc && mask_bits) {
+        HGDIOBJ old_mask = SelectObject(mask_dc, mask_dib);
+        IDWriteBitmapRenderTarget* text_target =
+            text_create_render_target(mask_dc, pixel_width, pixel_height);
+        if (text_target) {
+            auto draw_masked_text = [&](const UiFont& font, const std::wstring& value,
+                                        float left, float top, float width, float height,
+                                        UINT format, COLORREF color, int base_alpha) {
+                if (value.empty())
+                    return;
+                std::memset(mask_bits, 0,
+                            static_cast<size_t>(pixel_width) * pixel_height * 4);
+                GdiFlush();
+                RECT rect{ static_cast<LONG>(std::lround(left)),
+                           static_cast<LONG>(std::lround(top)),
+                           static_cast<LONG>(std::lround(left + width)),
+                           static_cast<LONG>(std::lround(top + height)) };
+                text_draw(text_target, mask_dc, pixel_width, pixel_height, font, value,
+                          rect, format, RGB(255, 255, 255));
+                GdiFlush();
+
+                const int alpha = scaled_alpha(base_alpha, opacity);
+                if (alpha <= 0)
+                    return;
+                const int cr = GetRValue(color);
+                const int cg = GetGValue(color);
+                const int cb = GetBValue(color);
+                uint32_t* dest = static_cast<uint32_t*>(bits);
+                const uint32_t* mask = static_cast<const uint32_t*>(mask_bits);
+                const int count = pixel_width * pixel_height;
+                for (int i = 0; i < count; ++i) {
+                    const int coverage = static_cast<int>((mask[i] >> 16) & 0xFF);
+                    if (coverage == 0)
+                        continue;
+                    const int src_a = coverage * alpha / 255;
+                    const int inv = 255 - src_a;
+                    const uint32_t d = dest[i];
+                    const int da = static_cast<int>((d >> 24) & 0xFF);
+                    const int dr = static_cast<int>((d >> 16) & 0xFF);
+                    const int dg = static_cast<int>((d >> 8) & 0xFF);
+                    const int db = static_cast<int>(d & 0xFF);
+                    const int oa = (255 * src_a + da * inv + 127) / 255;
+                    const int orr = (cr * src_a + dr * inv + 127) / 255;
+                    const int og = (cg * src_a + dg * inv + 127) / 255;
+                    const int ob = (cb * src_a + db * inv + 127) / 255;
+                    dest[i] = (static_cast<uint32_t>(oa) << 24) |
+                              (static_cast<uint32_t>(orr) << 16) |
+                              (static_cast<uint32_t>(og) << 8) |
+                              static_cast<uint32_t>(ob);
+                }
+            };
+
+            draw_masked_text(big_font, number, pad_x, pad_y, reserve_width, content_height,
+                             DT_LEFT | DT_VCENTER, RGB(255, 255, 255), paused ? 175 : 255);
+            if (show_breakdown) {
+                const float column_x = pad_x + reserve_width + gap;
+                const float column_y = pad_y + (content_height - column_height) * 0.5f;
+                const COLORREF label_color = paused ? RGB(251, 191, 36) : RGB(56, 189, 248);
+                draw_masked_text(label_font, label, column_x, column_y, column_width,
+                                 static_cast<float>(label_size.cy), DT_LEFT, label_color, 255);
+                draw_masked_text(detail_font, detail, column_x,
+                                 column_y + static_cast<float>(label_size.cy) + line_gap,
+                                 column_width, static_cast<float>(detail_size.cy), DT_LEFT,
+                                 RGB(226, 232, 240), 245);
+            }
+            text_release_render_target(text_target);
+        }
+        SelectObject(mask_dc, old_mask);
+        DeleteDC(mask_dc);
+    }
+    if (mask_dib)
+        DeleteObject(mask_dib);
+    GdiFlush();
 
     POINT destination{ x, y };
     SIZE size{ pixel_width, pixel_height };
