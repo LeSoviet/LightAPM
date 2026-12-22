@@ -41,7 +41,8 @@ Native C++17 / Win32, single executable. No installer, service or driver; it run
 - **Accurate counting:** one action per press/release cycle; held keys (OS auto-repeat) count once; injected input is ignored by default.
 - **Compact overlay:** topmost, draggable, resizable and opacity-controlled, with screen-corner anchors, click-through and right-click to open the main window. Dota netgraph-like style: `APM / FPS` and optional `KEYS / CLICKS` rows, fixed size, white outlined uppercase text, `--` when FPS has no reading.
 - **Optional FPS counter:** foreground app frame rate from vendor-neutral Windows ETW present events (DXGI, D3D9 and DxgKrnl, the same event family PresentMon consumes), with no injection or hooks and no vendor SDKs. The first use prompts to relaunch as administrator; an on-demand **LightAPM FPS** scheduled task prevents future UAC prompts.
-- **Main window:** current APM, peak and average, 5-minute activity graph, session totals, history and options.
+- **Main window:** current APM, peak and average, 5-minute activity graph, session totals, a History card with best peak, per-app session rows and options.
+- **Session lifecycle and history:** timing starts on the first counted action. A session ends on Reset, after 5 minutes without actions, on quit or on sign-out; only sessions with at least 10 actions and 10 seconds are archived, with their dominant foreground app, first-to-last action duration and consistent average APM. History shows the best peak and the three most recent sessions.
 - **Hotkeys and tray:** `Ctrl+Shift+O` overlay, `Ctrl+Shift+R` reset, `Ctrl+Shift+P` pause, `Ctrl+Shift+C` click-through. Tray menu for overlay options, FPS, pause, reset, Start with Windows and quit.
 - **Windows integration:** follows the Windows light/dark theme and accent color, per-monitor DPI aware, single instance, portable data in `%APPDATA%\LightAPM`.
 
@@ -57,7 +58,8 @@ Run `LightAPM.exe` (`--minimized` starts in the tray, `--quit` closes the runnin
 - Enable **APM details** to show the `KEYS / CLICKS` row.
 - Enable **Show FPS counter** to show `FPS`. The first time, accept the administrator prompt (or use an account in **Performance Log Users**); later launches reuse the **LightAPM FPS** scheduled task without asking again.
 - **Click-through** passes mouse input to the game; toggle it from the overlay options, tray menu or `Ctrl+Shift+C`.
-- Right-click the overlay to open the main window. Reset archives the current session to history; Clear empties the list.
+- Right-click the overlay to open the main window. **Reset** ends the current session (archiving it when it has at least 10 actions and 10 seconds) and returns to idle until the next action; **Clear** empties the history list. Sessions also end automatically after 5 minutes without actions.
+- History rows tag the dominant foreground app (for example `dota2.exe`); older rows without an app show `Session`.
 
 ## Compatibility and limitations
 
@@ -74,7 +76,8 @@ Run `LightAPM.exe` (`--minimized` starts in the tray, `--quit` closes the runnin
 - **ETW limits and restrictions:** Windows limits the number of active ETW sessions; if the global limit is reached, LightAPM reports the error and FPS stays `--` until other tracing sessions close. Group policy, security/EDR software or anti-cheat can also restrict trace sessions or present providers.
 - **Fullscreen and anti-cheat:** the overlay is a topmost layered window and works over borderless/windowed games; exclusive fullscreen may cover or hide it. Anti-cheat software may block overlays or ETW present events. LightAPM does not bypass anti-cheat and compatibility is not guaranteed.
 - **Hybrid GPU and multi-swapchain:** FPS follows the foreground process only and counts all present events from that process ID. Hybrid/multi-GPU systems, multiple monitors, compositors, multiple swapchains or frame-generation features in the same process can overcount or make readings unstable; frames are not attributed per GPU or swapchain.
-- **Overlay:** one overlay only, positioned in a monitor work area; it may be covered by exclusive fullscreen, the secure desktop or other topmost windows. Settings live in `%APPDATA%\LightAPM\config.ini`; history in `%APPDATA%\LightAPM\history.csv`.
+- **Overlay:** one overlay only, positioned in a monitor work area; it may be covered by exclusive fullscreen, the secure desktop or other topmost windows. Settings live in `%APPDATA%\LightAPM\config.ini`; history in `%APPDATA%\LightAPM\history.csv` (the app name is appended as an optional seventh field; six-field rows from older versions still load with an empty app).
+- **History retention:** only the newest 100 sessions are kept. Sessions shorter than 10 seconds or with fewer than 10 actions are treated as trivial and are not archived.
 - Each action adds `10 APM` (6 s time constant) and decays by `exp(-dt / 6 s)`; a sustained `R` actions/s settles at `60 × R` APM.
 
 ## Building
