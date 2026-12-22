@@ -1,14 +1,39 @@
-# LightAPM
-
-A tiny portable Windows APM (Actions Per Minute) counter for gaming: global keyboard and mouse tracking, a compact topmost overlay, session stats, history and an optional FPS counter.
+<p align="center">
+  <img src="docs/screenshots/icon.png" width="96" height="96" alt="LightAPM icon">
+</p>
+<h1 align="center">LightAPM</h1>
+<p align="center">
+  <strong>Tiny native Win32 Actions Per Minute counter for gaming.</strong><br>
+  Global keyboard and mouse tracking, a compact topmost overlay, session stats and history, and an optional FPS counter.
+</p>
+<p align="center">
+  <a href="https://github.com/LeSoviet/LightAPM/releases/latest"><img src="https://img.shields.io/github/v/release/LeSoviet/LightAPM?style=for-the-badge&logo=github&label=release&color=2ea44f" alt="Latest release"></a>
+  <a href="#compatibility-and-limitations"><img src="https://img.shields.io/badge/Windows-10%2022H2%20%7C%2011%20x64-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 22H2 and Windows 11 x64"></a>
+  <a href="#building"><img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=for-the-badge&logo=c%2B%2B&logoColor=white" alt="C++17"></a>
+  <a href="#features"><img src="https://img.shields.io/badge/Framework-Win32-24292F?style=for-the-badge&logo=windows&logoColor=white" alt="Win32"></a>
+  <a href="#features"><img src="https://img.shields.io/badge/Text-DirectWrite-0F172A?style=for-the-badge" alt="DirectWrite"></a>
+  <a href="#features"><img src="https://img.shields.io/badge/FPS-ETW%20present%20events-6D28D9?style=for-the-badge" alt="FPS via ETW present events"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/LeSoviet/LightAPM?style=for-the-badge&color=blue" alt="MIT License"></a>
+</p>
+<p align="center">
+  <a href="#demo">Demo</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#download">Download</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#compatibility-and-limitations">Compatibility</a> ·
+  <a href="#building">Building</a>
+</p>
 
 Native C++17 / Win32, single executable. No installer, service or driver; it runs without admin rights (the optional FPS counter asks for elevation once).
 
 ## Demo
 
-![LightAPM overlay over Dota 2 with a zoomed view of the overlay](docs/screenshots/demo.gif)
-
-![LightAPM main window](docs/screenshots/main-window.png)
+<p align="center">
+  <img src="docs/screenshots/demo.gif" alt="LightAPM overlay over Dota 2 with a zoomed view of the overlay" width="640">
+</p>
+<p align="center">
+  <img src="docs/screenshots/main-window.png" alt="LightAPM main window" width="340">
+</p>
 
 ## Features
 
@@ -66,3 +91,7 @@ Requires MinGW-w64 `g++` (C++17) and `windres` on `PATH`. The version is defined
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Author
+
+Daniel Khadour
