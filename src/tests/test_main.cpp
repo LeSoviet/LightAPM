@@ -6,6 +6,7 @@
 #include "format.h"
 #include "fps_ring.h"
 #include "input_filter.h"
+#include "session.h"
 #include "settings.h"
 
 static int g_checks = 0;
@@ -385,10 +386,15 @@ static void test_history_text()
 {
     SessionRecord record;
     CHECK(!history_line_parse("1,2,3", record));
-    CHECK(!history_line_parse("1,2,3,4,5,6,7", record));
+    CHECK(!history_line_parse("1,2,3,4,5,6,7,8", record));
     CHECK(!history_line_parse("1,2,-3,4,5,6", record));
     CHECK(!history_line_parse("1,2,3,4,5,x", record));
     CHECK(!history_line_parse("1,2,3,4,5,6x", record));
+
+    SessionRecord old_row;
+    CHECK(history_line_parse("1790000000,185000,1234,567,145,62", old_row));
+    CHECK(old_row.start_unix == 1790000000);
+    CHECK(old_row.app.empty());
 
     SessionRecord valid;
     valid.start_unix = 1790000000;
@@ -397,9 +403,10 @@ static void test_history_text()
     valid.clicks = 567;
     valid.peak_apm = 145;
     valid.average_apm = 62;
+    valid.app = "dota2.exe";
 
     const std::string line = history_line_format(valid);
-    CHECK(line == "1790000000,185000,1234,567,145,62");
+    CHECK(line == "1790000000,185000,1234,567,145,62,dota2.exe");
     SessionRecord parsed;
     CHECK(history_line_parse(line, parsed));
     CHECK(parsed.start_unix == valid.start_unix);
@@ -408,8 +415,24 @@ static void test_history_text()
     CHECK(parsed.clicks == valid.clicks);
     CHECK(parsed.peak_apm == valid.peak_apm);
     CHECK(parsed.average_apm == valid.average_apm);
+    CHECK(parsed.app == valid.app);
 
-    std::string text;
+    SessionRecord dirty = valid;
+    dirty.app = "C:\\Games\\a,b\nc.exe";
+    const std::string dirty_line = history_line_format(dirty);
+    CHECK(dirty_line == "1790000000,185000,1234,567,145,62,a_b_c.exe");
+    SessionRecord dirty_parsed;
+    CHECK(history_line_parse(dirty_line, dirty_parsed));
+    CHECK(dirty_parsed.app == "a_b_c.exe");
+
+    std::string text = "1790000000,185000,1234,567,145,62\n" +
+                       history_line_format(valid) + "\n";
+    std::vector<SessionRecord> mixed = history_from_text(text);
+    CHECK(mixed.size() == 2);
+    CHECK(mixed[0].app.empty());
+    CHECK(mixed[1].app == "dota2.exe");
+
+    text.clear();
     std::vector<SessionRecord> expected;
     for (int i = 0; i < 120; ++i) {
         SessionRecord r = valid;
@@ -427,9 +450,93 @@ static void test_history_text()
     std::vector<SessionRecord> history = history_from_text(text);
     CHECK(history.size() == kMaxHistoryEntries);
     CHECK(history.back().start_unix == expected.back().start_unix);
+    CHECK(history.back().app == "dota2.exe");
     CHECK(history.front().start_unix == expected[expected.size() - kMaxHistoryEntries].start_unix);
     CHECK(history_from_text(history_to_text(history)).size() == history.size());
+    CHECK(history_from_text(history_to_text(history)).front().app == "dota2.exe");
     CHECK(history_from_text("").empty());
+}
+
+static void test_session_rules()
+{
+    CHECK(!session_is_relevant(0, 0, 0));
+    CHECK(!session_is_relevant(0, 0, 600000));
+    CHECK(!session_is_relevant(9, 0, 10000));
+    CHECK(!session_is_relevant(10, 0, 9999));
+    CHECK(session_is_relevant(10, 0, 10000));
+    CHECK(session_is_relevant(5, 5, 10000));
+    CHECK(!session_is_relevant(5, 4, 60000));
+    CHECK(!session_is_relevant(-1, 12, 20000));
+
+    CHECK(session_archived_duration_ms(0, 0) == 1000);
+    CHECK(session_archived_duration_ms(0, 500) == 1000);
+    CHECK(session_archived_duration_ms(0, 1000) == 1000);
+    CHECK(session_archived_duration_ms(0, 15000) == 15000);
+    CHECK(session_archived_duration_ms(1000, 2000) == 1000);
+    CHECK(session_archived_duration_ms(1000, 12000) == 11000);
+
+    CHECK(session_archived_average_apm(0, 0, 10000) == 0);
+    CHECK(session_archived_average_apm(10, 0, 10000) == 60);
+    CHECK(session_archived_average_apm(10, 5, 60000) == 15);
+    CHECK(session_archived_average_apm(1, 0, 0) == 60);
+    CHECK(session_archived_average_apm(10, 0, 1000) == 600);
+}
+
+static void test_app_name_helpers()
+{
+    CHECK(sanitize_app_name("") == "");
+    CHECK(sanitize_app_name("C:\\Games\\Dota 2\\dota2.exe") == "dota2.exe");
+    CHECK(sanitize_app_name("/usr/bin/game") == "game");
+    CHECK(sanitize_app_name("  game.exe  ") == "game.exe");
+    CHECK(sanitize_app_name("a,b\nc") == "a_b_c");
+
+    const std::string long_name(60, 'a');
+    const std::string bounded = sanitize_app_name(long_name);
+    CHECK(bounded.size() == kMaxAppNameChars);
+    CHECK(app_display_text("") == "Session");
+    CHECK(app_display_text("   ") == "Session");
+    CHECK(app_display_text("dota2.exe") == "dota2.exe");
+    CHECK(app_display_text("C:\\Games\\dota2.exe") == "dota2.exe");
+    const std::string display = app_display_text(bounded);
+    CHECK(display.size() == kMaxAppDisplayChars);
+    CHECK(display.size() >= 3 && display.substr(display.size() - 3) == "...");
+    CHECK(sanitize_app_name("abc") == "abc");
+}
+
+static void test_history_summary()
+{
+    std::vector<SessionRecord> empty;
+    HistorySummary none = history_summarize(empty);
+    CHECK(none.session_count == 0);
+    CHECK(none.best_peak_apm == 0);
+    CHECK(none.best_index == -1);
+    CHECK(format_history_summary(none) == L"Best 0 \u00B7 0 sessions");
+
+    std::vector<SessionRecord> history(3);
+    history[0].peak_apm = 120;
+    history[1].peak_apm = 249;
+    history[2].peak_apm = 180;
+    HistorySummary summary = history_summarize(history);
+    CHECK(summary.session_count == 3);
+    CHECK(summary.best_peak_apm == 249);
+    CHECK(summary.best_index == 1);
+    CHECK(history_record_is_best(history[1], summary));
+    CHECK(!history_record_is_best(history[0], summary));
+    CHECK(!history_record_is_best(history[2], summary));
+    CHECK(format_history_summary(summary) == L"Best 249 \u00B7 3 sessions");
+
+    history[2].peak_apm = 249;
+    summary = history_summarize(history);
+    CHECK(summary.best_index == 2);
+    CHECK(history_record_is_best(history[1], summary));
+    CHECK(history_record_is_best(history[2], summary));
+
+    std::vector<SessionRecord> single(1);
+    single[0].peak_apm = 50;
+    CHECK(format_history_summary(history_summarize(single)) == L"Best 50 \u00B7 1 session");
+
+    std::vector<SessionRecord> zeros(1);
+    CHECK(!history_record_is_best(zeros[0], history_summarize(zeros)));
 }
 
 static void test_fps_stamp_ring()
@@ -470,6 +577,9 @@ int main()
     test_format_helpers();
     test_settings_parse_and_clamp();
     test_history_text();
+    test_session_rules();
+    test_app_name_helpers();
+    test_history_summary();
     test_fps_stamp_ring();
 
     if (g_failures == 0) {

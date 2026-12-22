@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <deque>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 #define WIN32_LEAN_AND_MEAN
@@ -89,6 +91,8 @@ private:
     void update_fps();
     bool confirm_relaunch_as_admin();
     void archive_current();
+    void clear_session_state();
+    void note_app_actions(const std::string& app, int actions);
     void update_tooltip(bool force);
     void show_tray_menu();
     void apply_input_flags();
@@ -114,9 +118,15 @@ private:
     bool quitting_ = false;
     bool finalized_ = false;
     bool start_minimized_ = false;
+    bool session_active_ = false;
     int64_t session_now_ms_ = 0;
     int64_t last_tick_wall_ms_ = 0;
     int64_t session_start_unix_ = 0;
+    int64_t first_action_session_ms_ = 0;
+    int64_t last_action_session_ms_ = 0;
+    std::unordered_map<std::string, int> app_counts_;
+    std::string dominant_app_;
+    int dominant_app_count_ = 0;
     int64_t last_tooltip_ms_ = 0;
     int64_t last_ui_refresh_ms_ = 0;
     HICON icon_big_ = nullptr;

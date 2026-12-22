@@ -12,6 +12,7 @@
 
 #include "fps_monitor.h"
 #include "fps_task.h"
+#include "session.h"
 #include "util.h"
 
 namespace {
@@ -136,8 +137,14 @@ bool App::init(HINSTANCE instance, bool start_minimized)
 
     engine_.reset();
     stats_ = engine_.stats();
+    session_active_ = false;
     session_now_ms_ = 0;
-    session_start_unix_ = unix_now_s();
+    session_start_unix_ = 0;
+    first_action_session_ms_ = 0;
+    last_action_session_ms_ = 0;
+    app_counts_.clear();
+    dominant_app_.clear();
+    dominant_app_count_ = 0;
     last_tick_wall_ms_ = wall_now_ms();
     last_tooltip_ms_ = 0;
     last_ui_refresh_ms_ = 0;
@@ -206,8 +213,7 @@ void App::shutdown()
     if (!finalized_) {
         tick();
         archive_current();
-        engine_.reset();
-        stats_ = engine_.stats();
+        clear_session_state();
         save_settings_now();
         if (storage_ok_)
             storage_save_history(storage_, history_);
@@ -238,8 +244,7 @@ void App::request_quit()
     if (!finalized_) {
         tick();
         archive_current();
-        engine_.reset();
-        stats_ = engine_.stats();
+        clear_session_state();
         save_settings_now();
         if (storage_ok_)
             storage_save_history(storage_, history_);
@@ -302,16 +307,24 @@ bool App::startup_enabled_live() const
 
 void App::archive_current()
 {
-    if (stats_.total_keys == 0 && stats_.total_clicks == 0)
+    if (!session_active_)
+        return;
+
+    const ApmStats stats = engine_.stats();
+    const int64_t duration_ms =
+        session_archived_duration_ms(first_action_session_ms_, last_action_session_ms_);
+    if (!session_is_relevant(stats.total_keys, stats.total_clicks, duration_ms))
         return;
 
     SessionRecord record;
     record.start_unix = session_start_unix_;
-    record.duration_ms = session_now_ms_;
-    record.keys = stats_.total_keys;
-    record.clicks = stats_.total_clicks;
-    record.peak_apm = stats_.peak_apm;
-    record.average_apm = stats_.average_apm;
+    record.duration_ms = duration_ms;
+    record.keys = stats.total_keys;
+    record.clicks = stats.total_clicks;
+    record.peak_apm = stats.peak_apm;
+    record.average_apm =
+        session_archived_average_apm(stats.total_keys, stats.total_clicks, duration_ms);
+    record.app = dominant_app_;
     history_.push_back(record);
 
     if (history_.size() > kMaxHistoryEntries) {
@@ -320,6 +333,34 @@ void App::archive_current()
     }
     if (storage_ok_)
         storage_save_history(storage_, history_);
+}
+
+void App::clear_session_state()
+{
+    engine_.reset();
+    stats_ = engine_.stats();
+    session_active_ = false;
+    session_now_ms_ = 0;
+    session_start_unix_ = 0;
+    first_action_session_ms_ = 0;
+    last_action_session_ms_ = 0;
+    app_counts_.clear();
+    dominant_app_.clear();
+    dominant_app_count_ = 0;
+}
+
+void App::note_app_actions(const std::string& raw_app, int actions)
+{
+    if (actions <= 0)
+        return;
+    const std::string app = sanitize_app_name(raw_app);
+    if (app.empty())
+        return;
+    const int count = (app_counts_[app] += actions);
+    if (count >= dominant_app_count_) {
+        dominant_app_count_ = count;
+        dominant_app_ = app;
+    }
 }
 
 void App::refresh_ui()
@@ -356,16 +397,40 @@ void App::tick()
         if (delta < 0)
             delta = 0;
         last_tick_wall_ms_ = wall;
-        session_now_ms_ += delta;
 
+        if (session_active_) {
+            session_now_ms_ += delta;
+            if (session_now_ms_ - last_action_session_ms_ >= kSessionIdleTimeoutMs) {
+                stats_ = engine_.stats();
+                archive_current();
+                clear_session_state();
+            }
+        }
+
+        int action_count = 0;
         while (input_queue_.pop(event)) {
+            if (!session_active_) {
+                session_active_ = true;
+                session_now_ms_ = 0;
+                session_start_unix_ = unix_now_s();
+                first_action_session_ms_ = 0;
+                last_action_session_ms_ = 0;
+                app_counts_.clear();
+                dominant_app_.clear();
+                dominant_app_count_ = 0;
+            }
             int64_t t = session_now_ms_ - (wall - event.time_ms);
             if (t < 0)
                 t = 0;
             if (t > session_now_ms_)
                 t = session_now_ms_;
             engine_.record(event.kind, t);
+            if (t > last_action_session_ms_)
+                last_action_session_ms_ = t;
+            ++action_count;
         }
+        if (action_count > 0)
+            note_app_actions(foreground_app_name(), action_count);
         engine_.advance(session_now_ms_);
     } else {
         while (input_queue_.pop(event)) {
@@ -395,10 +460,7 @@ void App::reset_session()
 {
     tick();
     archive_current();
-    engine_.reset();
-    stats_ = engine_.stats();
-    session_now_ms_ = 0;
-    session_start_unix_ = unix_now_s();
+    clear_session_state();
     last_tick_wall_ms_ = wall_now_ms();
     refresh_ui();
     update_tooltip(true);
@@ -660,8 +722,7 @@ void App::on_session_end()
     fps_ = 0;
     tick();
     archive_current();
-    engine_.reset();
-    stats_ = engine_.stats();
+    clear_session_state();
     save_settings_now();
     if (storage_ok_)
         storage_save_history(storage_, history_);

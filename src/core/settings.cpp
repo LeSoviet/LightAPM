@@ -5,6 +5,8 @@
 #include <cctype>
 #include <limits>
 
+#include "session.h"
+
 namespace {
 
 std::string trim(const std::string& value)
@@ -221,7 +223,7 @@ bool history_line_parse(const std::string& line, SessionRecord& out)
         parts.push_back(line.substr(start, comma - start));
         start = comma + 1;
     }
-    if (parts.size() != 6)
+    if (parts.size() != 6 && parts.size() != 7)
         return false;
 
     int64_t values[6] = {};
@@ -240,6 +242,7 @@ bool history_line_parse(const std::string& line, SessionRecord& out)
     out.clicks = values[3];
     out.peak_apm = static_cast<int>(values[4]);
     out.average_apm = static_cast<int>(values[5]);
+    out.app = parts.size() == 7 ? sanitize_app_name(parts[6]) : std::string();
     return true;
 }
 
@@ -250,7 +253,8 @@ std::string history_line_format(const SessionRecord& record)
            std::to_string(record.keys) + "," +
            std::to_string(record.clicks) + "," +
            std::to_string(record.peak_apm) + "," +
-           std::to_string(record.average_apm);
+           std::to_string(record.average_apm) + "," +
+           sanitize_app_name(record.app);
 }
 
 std::vector<SessionRecord> history_from_text(const std::string& text)

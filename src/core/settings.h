@@ -39,6 +39,7 @@ struct SessionRecord {
     int64_t clicks = 0;
     int peak_apm = 0;
     int average_apm = 0;
+    std::string app;
 };
 
 bool overlay_position_is_set(const AppSettings& settings);

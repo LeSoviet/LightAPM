@@ -18,6 +18,7 @@ g++ %CXXFLAGS% -municode -mwindows -specs="%ROOT%\scripts\no-default-manifest.sp
   "src\app.cpp" ^
   "src\core\apm_engine.cpp" ^
   "src\core\settings.cpp" ^
+  "src\core\session.cpp" ^
   "src\core\format.cpp" ^
   "src\core\input_filter.cpp" ^
   "src\platform\util.cpp" ^
@@ -39,6 +40,7 @@ g++ %CXXFLAGS% -o "build\LightAPM-tests.exe" ^
   "src\tests\test_main.cpp" ^
   "src\core\apm_engine.cpp" ^
   "src\core\settings.cpp" ^
+  "src\core\session.cpp" ^
   "src\core\format.cpp" ^
   "src\core\input_filter.cpp"
 if errorlevel 1 (popd & exit /b 1)
