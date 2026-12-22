@@ -124,6 +124,7 @@ private:
     UiFont font_body_;
     UiFont font_small_;
     UiFont font_small_bold_;
+    UiFont font_metric_;
     UiFont font_button_;
     UiFont font_value_;
     UiFont font_hero_stat_;

@@ -8,7 +8,7 @@
 
 #include "settings.h"
 
-constexpr int64_t kSessionIdleTimeoutMs = 300000;
+constexpr int64_t kSessionIdleTimeoutMs = 90000;
 constexpr int64_t kSessionMinDurationMs = 10000;
 constexpr int64_t kSessionMinActions = 10;
 constexpr size_t kMaxAppNameChars = 32;

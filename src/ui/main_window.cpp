@@ -174,6 +174,7 @@ void MainWindow::destroy_fonts()
     font_body_ = UiFont{};
     font_small_ = UiFont{};
     font_small_bold_ = UiFont{};
+    font_metric_ = UiFont{};
     font_button_ = UiFont{};
     font_value_ = UiFont{};
     font_hero_stat_ = UiFont{};
@@ -189,6 +190,7 @@ void MainWindow::recreate_fonts()
     font_body_ = make_ui_font(12, 400, body, dpi_);
     font_small_ = make_ui_font(11, 400, body, dpi_);
     font_small_bold_ = make_ui_font(11, 600, body, dpi_);
+    font_metric_ = make_ui_font(13, 600, body, dpi_);
     font_button_ = make_ui_font(12, 600, body, dpi_);
     font_value_ = make_ui_font(19, 600, body, dpi_);
     font_hero_stat_ = make_ui_font(26, 600, body, dpi_);
@@ -647,15 +649,16 @@ void MainWindow::paint(HDC target, int width, int height)
         canvas.text(font_section_, L"Records", title, DT_LEFT, theme.text);
 
         const bool has_records = !history.empty();
+        const bool can_clear = app_->has_archived_history();
         canvas.text(font_small_bold_, L"Clear", rc_clear_, DT_RIGHT,
-                    has_records ? (hover_id_ == ID_CLEAR ? theme.accent : theme.text2)
-                                : blend_color(theme.card, theme.text2, 0.4));
+                    can_clear ? (hover_id_ == ID_CLEAR ? theme.accent : theme.text2)
+                              : blend_color(theme.card, theme.text2, 0.4));
 
         if (!has_records) {
             RECT empty_title{ left, top + s(96), right, top + s(116) };
             RECT empty_hint{ left, top + s(120), right, top + s(136) };
             canvas.text(font_body_, L"No records yet", empty_title, DT_CENTER, theme.text2);
-            canvas.text(font_small_, L"Saved after 5 min idle", empty_hint,
+            canvas.text(font_small_, L"Saved after 90 s idle", empty_hint,
                         DT_CENTER, blend_color(theme.card, theme.text2, 0.7));
         } else {
             const RecordsSummary records = records_summarize(history, unix_now_s(), 2);
@@ -678,14 +681,34 @@ void MainWindow::paint(HDC target, int width, int height)
             canvas.text(font_small_, format_local_datetime(records.best_peak_start_unix),
                         peak_date, DT_LEFT, theme.text2);
 
-            // Single secondary line keeps sustained metrics without extra labels.
-            std::wstring metrics = L"Avg " + std::to_wstring(records.best_average_apm) +
-                L"  \u00B7  10s " +
-                (records.best_10s_apm > 0 ? std::to_wstring(records.best_10s_apm) : L"--") +
-                L"  \u00B7  60s " +
-                (records.best_60s_apm > 0 ? std::to_wstring(records.best_60s_apm) : L"--");
-            RECT metrics_rect{ left, top + s(86), right, top + s(102) };
-            canvas.text(font_small_, metrics, metrics_rect, DT_LEFT, theme.text2);
+            // One compact metrics line: muted labels, larger bold accent values.
+            const int metric_top = top + s(84);
+            const int metric_bottom = top + s(104);
+            int metric_x = left;
+            auto draw_metric = [&](const wchar_t* label, const std::wstring& value,
+                                   int gap_after) {
+                const int label_width = static_cast<int>(
+                    canvas.text_size(font_small_, label).cx);
+                RECT label_rect{ metric_x, metric_top, metric_x + label_width + s(2),
+                                 metric_bottom };
+                canvas.text(font_small_, label, label_rect, DT_LEFT, theme.text2);
+                metric_x += label_width + s(4);
+                const int value_width = static_cast<int>(
+                    canvas.text_size(font_metric_, value).cx);
+                RECT value_rect{ metric_x, metric_top, metric_x + value_width + s(2),
+                                 metric_bottom };
+                canvas.text(font_metric_, value, value_rect, DT_LEFT, theme.accent);
+                metric_x += value_width + gap_after;
+            };
+            draw_metric(L"Avg", std::to_wstring(records.best_average_apm), s(14));
+            draw_metric(L"10s",
+                        records.best_10s_apm > 0
+                            ? std::to_wstring(records.best_10s_apm) : L"--",
+                        s(14));
+            draw_metric(L"60s",
+                        records.best_60s_apm > 0
+                            ? std::to_wstring(records.best_60s_apm) : L"--",
+                        0);
 
             canvas.fill_rect(left, top + s(112), right, top + s(113),
                              blend_color(theme.card, theme.border, 0.7));
@@ -710,9 +733,9 @@ void MainWindow::paint(HDC target, int width, int height)
             // Last 7 days activity chart.
             RECT chart_title{ left, top + s(172), right - s(70), top + s(186) };
             canvas.text(font_small_, L"Last 7 days", chart_title, DT_LEFT, theme.text2);
-            RECT chart_total{ left + s(100), top + s(172), right, top + s(186) };
+            RECT chart_total{ left, top + s(172), right, top + s(186) };
             canvas.text(font_small_, format_with_commas(records.week_actions),
-                        chart_total, DT_RIGHT, theme.text2);
+                        chart_total, DT_CENTER, theme.text2);
 
             const int bar_gap = s(6);
             const int bar_width =
@@ -771,7 +794,7 @@ bool MainWindow::interactive_id(int id) const
     if (id == ID_RESET)
         return app_ && app_->session_active();
     if (id == ID_CLEAR)
-        return app_ && !app_->history().empty();
+        return app_ && app_->has_archived_history();
     return true;
 }
 

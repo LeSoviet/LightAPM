@@ -23,6 +23,7 @@ namespace {
 constexpr UINT_PTR kTickTimerId = 1;
 constexpr UINT kTickIntervalMs = 100;
 constexpr int64_t kUiRefreshIntervalMs = static_cast<int64_t>(kRefreshIntervalMs);
+constexpr int64_t kSessionCheckpointIntervalMs = 30000;
 
 std::wstring executable_path()
 {
@@ -142,6 +143,10 @@ bool App::init(HINSTANCE instance, bool start_minimized)
     session_start_unix_ = 0;
     first_action_session_ms_ = 0;
     last_action_session_ms_ = 0;
+    active_row_in_history_ = false;
+    checkpoint_saved_ = false;
+    checkpoint_dirty_ = false;
+    last_checkpoint_ms_ = 0;
     app_counts_.clear();
     dominant_app_.clear();
     dominant_app_count_ = 0;
@@ -308,25 +313,11 @@ bool App::startup_enabled_live() const
     return startup_is_enabled();
 }
 
-void App::archive_current(bool force_save)
+SessionRecord App::current_record(const ApmStats& stats) const
 {
-    if (!session_active_)
-        return;
-
-    const ApmStats stats = engine_.stats();
+    SessionRecord record;
     const int64_t duration_ms =
         session_archived_duration_ms(first_action_session_ms_, last_action_session_ms_);
-    if (force_save) {
-        /* Manual End session is an explicit user action: keep any session
-           that has at least one counted action, even when it is below the
-           automatic relevance thresholds. */
-        if (stats.total_keys + stats.total_clicks <= 0)
-            return;
-    } else if (!session_is_relevant(stats.total_keys, stats.total_clicks, duration_ms)) {
-        return;
-    }
-
-    SessionRecord record;
     record.start_unix = session_start_unix_;
     record.duration_ms = duration_ms;
     record.keys = stats.total_keys;
@@ -337,12 +328,63 @@ void App::archive_current(bool force_save)
     record.average_apm =
         session_archived_average_apm(stats.total_keys, stats.total_clicks, duration_ms);
     record.app = dominant_app_;
-    history_.push_back(record);
+    return record;
+}
 
+void App::trim_history()
+{
     if (history_.size() > kMaxHistoryEntries) {
         const size_t excess = history_.size() - kMaxHistoryEntries;
         history_.erase(history_.begin(), history_.begin() + static_cast<ptrdiff_t>(excess));
     }
+}
+
+void App::update_active_record()
+{
+    if (!session_active_)
+        return;
+    const ApmStats stats = engine_.stats();
+    if (stats.total_keys + stats.total_clicks <= 0)
+        return;
+    const SessionRecord record = current_record(stats);
+    if (active_row_in_history_ && !history_.empty())
+        history_.back() = record;
+    else {
+        history_.push_back(record);
+        active_row_in_history_ = true;
+    }
+}
+
+void App::archive_current(bool force_save)
+{
+    if (!session_active_)
+        return;
+
+    const ApmStats stats = engine_.stats();
+    const int64_t duration_ms =
+        session_archived_duration_ms(first_action_session_ms_, last_action_session_ms_);
+    const bool has_actions = stats.total_keys + stats.total_clicks > 0;
+    const bool keep = force_save
+        ? has_actions
+        : session_is_relevant(stats.total_keys, stats.total_clicks, duration_ms);
+    if (!keep) {
+        if (active_row_in_history_ && !history_.empty())
+            history_.pop_back();
+        active_row_in_history_ = false;
+        checkpoint_saved_ = false;
+        checkpoint_dirty_ = false;
+        return;
+    }
+
+    const SessionRecord record = current_record(stats);
+    if (active_row_in_history_ && !history_.empty())
+        history_.back() = record;
+    else
+        history_.push_back(record);
+    active_row_in_history_ = false;
+    checkpoint_saved_ = false;
+    checkpoint_dirty_ = false;
+    trim_history();
     if (storage_ok_)
         storage_save_history(storage_, history_);
 }
@@ -356,6 +398,10 @@ void App::clear_session_state()
     session_start_unix_ = 0;
     first_action_session_ms_ = 0;
     last_action_session_ms_ = 0;
+    active_row_in_history_ = false;
+    checkpoint_saved_ = false;
+    checkpoint_dirty_ = false;
+    last_checkpoint_ms_ = 0;
     app_counts_.clear();
     dominant_app_.clear();
     dominant_app_count_ = 0;
@@ -441,9 +487,29 @@ void App::tick()
                 last_action_session_ms_ = t;
             ++action_count;
         }
-        if (action_count > 0)
+        if (action_count > 0) {
             note_app_actions(foreground_app_name(), action_count);
+            checkpoint_dirty_ = true;
+        }
         engine_.advance(session_now_ms_);
+
+        if (session_active_) {
+            update_active_record();
+            const ApmStats stats = engine_.stats();
+            const int64_t duration_ms =
+                session_archived_duration_ms(first_action_session_ms_, last_action_session_ms_);
+            if (checkpoint_dirty_ &&
+                session_is_relevant(stats.total_keys, stats.total_clicks, duration_ms) &&
+                (!checkpoint_saved_ ||
+                 session_now_ms_ - last_checkpoint_ms_ >= kSessionCheckpointIntervalMs)) {
+                trim_history();
+                if (storage_ok_)
+                    storage_save_history(storage_, history_);
+                checkpoint_saved_ = true;
+                checkpoint_dirty_ = false;
+                last_checkpoint_ms_ = session_now_ms_;
+            }
+        }
     } else {
         while (input_queue_.pop(event)) {
         }
@@ -702,6 +768,10 @@ void App::set_overlay_position(int x, int y)
 void App::clear_history()
 {
     history_.clear();
+    active_row_in_history_ = false;
+    checkpoint_saved_ = false;
+    checkpoint_dirty_ = false;
+    last_checkpoint_ms_ = 0;
     if (storage_ok_)
         storage_save_history(storage_, history_);
     refresh_ui();

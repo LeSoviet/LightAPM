@@ -62,6 +62,10 @@ public:
     const std::vector<SessionRecord>& history() const { return history_; }
     bool paused() const { return paused_; }
     bool session_active() const { return session_active_; }
+    bool has_archived_history() const
+    {
+        return history_.size() > (active_row_in_history_ ? 1u : 0u);
+    }
     bool overlay_visible() const { return settings_.overlay_visible; }
     bool fps_available() const { return fps_available_; }
     int fps() const { return fps_; }
@@ -92,6 +96,9 @@ private:
     void update_fps();
     bool confirm_relaunch_as_admin();
     void archive_current(bool force_save = false);
+    void update_active_record();
+    SessionRecord current_record(const ApmStats& stats) const;
+    void trim_history();
     void clear_session_state();
     void note_app_actions(const std::string& app, int actions);
     void update_tooltip(bool force);
@@ -125,6 +132,10 @@ private:
     int64_t session_start_unix_ = 0;
     int64_t first_action_session_ms_ = 0;
     int64_t last_action_session_ms_ = 0;
+    bool active_row_in_history_ = false;
+    bool checkpoint_saved_ = false;
+    bool checkpoint_dirty_ = false;
+    int64_t last_checkpoint_ms_ = 0;
     std::unordered_map<std::string, int> app_counts_;
     std::string dominant_app_;
     int dominant_app_count_ = 0;
