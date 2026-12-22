@@ -45,6 +45,7 @@ private:
         ID_CHECK_STARTUP,
         ID_CHECK_CLICK_THROUGH,
         ID_CHECK_BREAKDOWN,
+        ID_CHECK_FPS,
         ID_SLIDER_OPACITY,
         ID_SLIDER_SCALE,
         ID_COUNT
@@ -66,6 +67,7 @@ private:
         bool overlay_visible = false;
         bool click_through = false;
         bool breakdown = false;
+        bool show_fps = false;
         bool startup = false;
         bool count_keyboard = false;
         bool count_mouse = false;
@@ -135,7 +137,7 @@ private:
     RECT rc_options_{};
     RECT rc_history_{};
     RECT rc_clear_{};
-    RECT rc_check_[6]{};
+    RECT rc_check_[7]{};
     RECT rc_opacity_track_{};
     RECT rc_scale_track_{};
     RECT rc_opacity_hit_{};

@@ -6,6 +6,7 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <objbase.h>
 #include <objidl.h>
 #include <gdiplus.h>
 
@@ -13,6 +14,21 @@
 #include "text.h"
 
 namespace {
+
+struct ComScope {
+    HRESULT hr;
+    ComScope()
+        : hr(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))
+    {
+    }
+    ~ComScope()
+    {
+        if (SUCCEEDED(hr))
+            CoUninitialize();
+    }
+    ComScope(const ComScope&) = delete;
+    ComScope& operator=(const ComScope&) = delete;
+};
 
 void enable_per_monitor_dpi()
 {
@@ -35,10 +51,12 @@ void enable_per_monitor_dpi()
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
 {
+    ComScope com;
     enable_per_monitor_dpi();
 
     bool start_minimized = false;
     bool quit_requested = false;
+    bool takeover = false;
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv) {
@@ -47,6 +65,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
                 start_minimized = true;
             else if (wcscmp(argv[i], L"--quit") == 0)
                 quit_requested = true;
+            else if (wcscmp(argv[i], L"--takeover") == 0)
+                takeover = true;
         }
         LocalFree(argv);
     }
@@ -59,8 +79,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         return 0;
     }
 
-    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\LightAPM.SingleInstance");
-    const bool already_running = mutex && GetLastError() == ERROR_ALREADY_EXISTS;
+    /* "--takeover" is used when relaunching elevated for the FPS counter: the
+       old instance quits right after launching us, so wait briefly for it to
+       release the single-instance mutex instead of exiting. */
+    HANDLE mutex = nullptr;
+    bool already_running = false;
+    const int mutex_attempts = takeover ? 100 : 1;
+    for (int attempt = 0; attempt < mutex_attempts; ++attempt) {
+        mutex = CreateMutexW(nullptr, TRUE, L"Local\\LightAPM.SingleInstance");
+        already_running = mutex && GetLastError() == ERROR_ALREADY_EXISTS;
+        if (!already_running)
+            break;
+        CloseHandle(mutex);
+        mutex = nullptr;
+        if (attempt + 1 < mutex_attempts)
+            Sleep(50);
+    }
     if (already_running) {
         const UINT show_message = RegisterWindowMessageW(L"LightAPM.ShowMain");
         HWND existing = FindWindowW(MainWindow::kClassName, nullptr);

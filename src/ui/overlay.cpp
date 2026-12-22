@@ -18,21 +18,13 @@ namespace {
 const wchar_t* pick_overlay_face()
 {
     static const wchar_t* face = []() -> const wchar_t* {
+        Gdiplus::FontFamily bahnschrift(L"Bahnschrift");
+        if (bahnschrift.GetLastStatus() == Gdiplus::Ok && bahnschrift.IsAvailable())
+            return L"Bahnschrift";
         Gdiplus::FontFamily family(L"Segoe UI Variable Display");
         if (family.GetLastStatus() == Gdiplus::Ok && family.IsAvailable())
             return L"Segoe UI Variable Display";
         return L"Segoe UI";
-    }();
-    return face;
-}
-
-const wchar_t* pick_overlay_text_face()
-{
-    static const wchar_t* face = []() -> const wchar_t* {
-        Gdiplus::FontFamily family(L"Segoe UI Variable Text");
-        if (family.GetLastStatus() == Gdiplus::Ok && family.IsAvailable())
-            return L"Segoe UI Variable Text";
-        return pick_overlay_face();
     }();
     return face;
 }
@@ -44,25 +36,6 @@ UiFont make_overlay_font(float pixel_size, int weight, const wchar_t* face)
     font.pixel_size = pixel_size;
     font.weight = weight;
     return font;
-}
-
-void add_round_rect(GraphicsPath& path, const RectF& rect, float radius)
-{
-    float diameter = radius * 2.0f;
-    if (diameter > rect.Width)
-        diameter = rect.Width;
-    if (diameter > rect.Height)
-        diameter = rect.Height;
-    if (diameter <= 0.0f) {
-        path.AddRectangle(rect);
-        return;
-    }
-    path.AddArc(rect.X, rect.Y, diameter, diameter, 180.0f, 90.0f);
-    path.AddArc(rect.X + rect.Width - diameter, rect.Y, diameter, diameter, 270.0f, 90.0f);
-    path.AddArc(rect.X + rect.Width - diameter, rect.Y + rect.Height - diameter,
-                diameter, diameter, 0.0f, 90.0f);
-    path.AddArc(rect.X, rect.Y + rect.Height - diameter, diameter, diameter, 90.0f, 90.0f);
-    path.CloseFigure();
 }
 
 int scaled_alpha(int base, float opacity)
@@ -129,6 +102,8 @@ void Overlay::reset_cache()
     last_opacity_ = -1;
     last_scale_ = -1;
     last_breakdown_ = false;
+    last_fps_shown_ = false;
+    last_fps_ = -1;
     last_dpi_ = -1;
 }
 
@@ -164,6 +139,8 @@ void Overlay::refresh()
     const AppSettings& settings = app_->settings();
     const ApmStats& stats = app_->stats();
     const bool paused = app_->paused();
+    const bool fps_shown = settings.overlay_show_fps;
+    const int fps_value = fps_shown && app_->fps_available() ? app_->fps() : -1;
 
     if (rendered_ &&
         last_apm_ == stats.current_apm &&
@@ -173,6 +150,8 @@ void Overlay::refresh()
         last_opacity_ == settings.overlay_opacity &&
         last_scale_ == settings.overlay_scale &&
         last_breakdown_ == settings.overlay_show_breakdown &&
+        last_fps_shown_ == fps_shown &&
+        (!fps_shown || last_fps_ == fps_value) &&
         last_dpi_ == dpi_)
         return;
     render();
@@ -202,47 +181,65 @@ void Overlay::render()
     const ApmStats& stats = app_->stats();
     const bool paused = app_->paused();
     const bool show_breakdown = settings.overlay_show_breakdown;
+    const bool show_fps = settings.overlay_show_fps;
+    const int fps_value = show_fps && app_->fps_available() ? app_->fps() : -1;
 
     const float scale = (static_cast<float>(dpi_) / 96.0f) *
                         (static_cast<float>(settings.overlay_scale) / 100.0f);
     const float opacity = static_cast<float>(settings.overlay_opacity) / 100.0f;
 
+    /* Dota netgraph-inspired look: uppercase white text with a dark outline,
+       labels in a left column and numbers right-aligned in fixed columns. */
     const wchar_t* face = pick_overlay_face();
-    const wchar_t* text_face = pick_overlay_text_face();
-    const float big_px = 34.0f * scale;
-    const float label_px = 11.5f * scale;
-    const float detail_px = 14.0f * scale;
-    const UiFont big_font = make_overlay_font(big_px, 600, face);
-    const UiFont label_font = make_overlay_font(label_px, 600, text_face);
-    const UiFont detail_font = make_overlay_font(detail_px, 400, text_face);
+    const float label_px = 12.0f * scale;
+    const float value_px = 16.0f * scale;
+    const UiFont label_font = make_overlay_font(label_px, 600, face);
+    const UiFont value_font = make_overlay_font(value_px, 600, face);
 
-    const std::wstring number = std::to_wstring(stats.current_apm);
-    const std::wstring label = paused ? L"PAUSED" : L"APM";
-    const std::wstring detail = L"K " + std::to_wstring(stats.keys_in_window) +
-                                L" \u00B7 C " + std::to_wstring(stats.clicks_in_window);
+    const std::wstring row1_label = show_fps ? L"APM / FPS" : L"APM";
+    const std::wstring row2_label = L"KEYS / CLICKS";
+    const std::wstring apm_value = std::to_wstring(stats.current_apm);
+    const std::wstring fps_text = fps_value >= 0 ? std::to_wstring(fps_value) : L"--";
+    const std::wstring keys_value = std::to_wstring(stats.keys_in_window);
+    const std::wstring clicks_value = std::to_wstring(stats.clicks_in_window);
 
-    const SIZE number_size = text_measure(big_font, number);
-    const SIZE label_size = text_measure(label_font, label);
-    const SIZE detail_size = text_measure(detail_font, detail);
+    const SIZE row1_label_size = text_measure(label_font, row1_label);
+    const SIZE row2_label_size = text_measure(label_font, row2_label);
+    const SIZE label_slot_size = text_measure(label_font, L"KEYS / CLICKS");
+    const SIZE value_slot_size = text_measure(value_font, L"8888");
+    const SIZE apm_value_size = text_measure(value_font, apm_value);
+    const SIZE fps_value_size = show_fps ? text_measure(value_font, fps_text) : SIZE{};
+    const SIZE keys_value_size = show_breakdown ? text_measure(value_font, keys_value) : SIZE{};
+    const SIZE clicks_value_size = show_breakdown ? text_measure(value_font, clicks_value) : SIZE{};
 
     const float pad_x = 8.0f * scale;
     const float pad_y = 4.0f * scale;
-    const float gap = 8.0f * scale;
+    const float label_gap = 12.0f * scale;
+    const float column_gap = 12.0f * scale;
     const float line_gap = 2.0f * scale;
-    /* Width follows the actual digit count so 1- and 2-digit values stay tight. */
-    const float reserve_width = static_cast<float>(number_size.cx);
-    const float column_width = show_breakdown
-                                   ? static_cast<float>(std::max(label_size.cx, detail_size.cx))
-                                   : 0.0f;
-    const float column_height = show_breakdown
-                                    ? static_cast<float>(label_size.cy + line_gap + detail_size.cy)
-                                    : 0.0f;
-    const float content_height = show_breakdown
-                                     ? std::max(static_cast<float>(number_size.cy), column_height)
-                                     : static_cast<float>(number_size.cy);
-    const float column_extra = show_breakdown ? gap + column_width : 0.0f;
-    const int pixel_width = std::max(1, static_cast<int>(std::ceil(pad_x * 2.0f + reserve_width + column_extra)));
-    const int pixel_height = std::max(1, static_cast<int>(std::ceil(pad_y * 2.0f + content_height)));
+
+    /* Fixed layout: both value columns reserve room for four digits, so values
+       changing or FPS showing "--" never resize the overlay. */
+    const bool two_columns = show_fps || show_breakdown;
+    const float label_column_width = static_cast<float>(label_slot_size.cx);
+    const float column_width = static_cast<float>(value_slot_size.cx);
+    const float col1_left = label_column_width + label_gap;
+    const float col2_left = col1_left + column_width + column_gap;
+    const float content_width = two_columns ? col2_left + column_width : col1_left + column_width;
+    const float row_height = std::max(std::max(static_cast<float>(row1_label_size.cy),
+                                               static_cast<float>(row2_label_size.cy)),
+                                      static_cast<float>(value_slot_size.cy));
+    const float content_height = show_breakdown ? row_height * 2.0f + line_gap : row_height;
+    const int pixel_width = std::max(1, static_cast<int>(std::ceil(
+        pad_x * 2.0f + content_width)));
+    const int pixel_height = std::max(1, static_cast<int>(std::ceil(
+        pad_y * 2.0f + content_height)));
+
+    const float content_x = pad_x;
+    const float row1_y = pad_y;
+    const float row2_y = row1_y + row_height + line_gap;
+    const float col1_right = content_x + col1_left + column_width;
+    const float col2_right = content_x + col2_left + column_width;
 
     RECT window_rect{};
     GetWindowRect(hwnd_, &window_rect);
@@ -320,34 +317,11 @@ void Overlay::render()
     }
 
     HGDIOBJ old_bitmap = SelectObject(memory, dib);
-    {
-        Bitmap surface(pixel_width, pixel_height, pixel_width * 4,
-                       PixelFormat32bppPARGB, static_cast<BYTE*>(bits));
-        Graphics graphics(&surface);
-        graphics.SetSmoothingMode(SmoothingModeAntiAlias);
-        graphics.SetPixelOffsetMode(PixelOffsetModeHighQuality);
-        graphics.Clear(Color(0, 0, 0, 0));
-
-        const float pen_width = std::max(1.0f, scale);
-        const float inset = pen_width * 0.5f;
-        const float radius = 14.0f * scale;
-        GraphicsPath background_path;
-        add_round_rect(background_path,
-                       RectF(inset, inset,
-                             static_cast<float>(pixel_width) - pen_width,
-                             static_cast<float>(pixel_height) - pen_width),
-                       radius);
-
-        SolidBrush background_brush(Color(scaled_alpha(215, opacity), 14, 17, 23));
-        graphics.FillPath(&background_brush, &background_path);
-        Pen border_pen(Color(scaled_alpha(42, opacity), 255, 255, 255), pen_width);
-        graphics.DrawPath(&border_pen, &background_path);
-        graphics.Flush(FlushIntentionSync);
-    }
+    std::memset(bits, 0, static_cast<size_t>(pixel_width) * pixel_height * 4);
 
     /* DirectWrite renders grayscale-antialiased glyphs into a black mask DIB;
-       blending that coverage into the premultiplied overlay avoids the GDI+
-       GridFit pixelation while keeping per-pixel alpha intact. */
+       each glyph gets a black outline for a Dota netgraph-style legibility
+       without a background panel. */
     void* mask_bits = nullptr;
     HBITMAP mask_dib = CreateDIBSection(screen, &bitmap_info, DIB_RGB_COLORS,
                                         &mask_bits, nullptr, 0);
@@ -357,9 +331,12 @@ void Overlay::render()
         IDWriteBitmapRenderTarget* text_target =
             text_create_render_target(mask_dc, pixel_width, pixel_height);
         if (text_target) {
-            auto draw_masked_text = [&](const UiFont& font, const std::wstring& value,
-                                        float left, float top, float width, float height,
-                                        UINT format, COLORREF color, int base_alpha) {
+            const int outline_radius =
+                std::max(1, static_cast<int>(std::lround(scale)));
+            const int outline_alpha = scaled_alpha(235, opacity);
+            auto draw_outlined_text = [&](const UiFont& font, const std::wstring& value,
+                                          float left, float top, float width, float height,
+                                          UINT format, COLORREF color, int base_alpha) {
                 if (value.empty())
                     return;
                 std::memset(mask_bits, 0,
@@ -381,41 +358,93 @@ void Overlay::render()
                 const int cb = GetBValue(color);
                 uint32_t* dest = static_cast<uint32_t*>(bits);
                 const uint32_t* mask = static_cast<const uint32_t*>(mask_bits);
-                const int count = pixel_width * pixel_height;
-                for (int i = 0; i < count; ++i) {
-                    const int coverage = static_cast<int>((mask[i] >> 16) & 0xFF);
-                    if (coverage == 0)
-                        continue;
-                    const int src_a = coverage * alpha / 255;
-                    const int inv = 255 - src_a;
-                    const uint32_t d = dest[i];
-                    const int da = static_cast<int>((d >> 24) & 0xFF);
-                    const int dr = static_cast<int>((d >> 16) & 0xFF);
-                    const int dg = static_cast<int>((d >> 8) & 0xFF);
-                    const int db = static_cast<int>(d & 0xFF);
-                    const int oa = (255 * src_a + da * inv + 127) / 255;
-                    const int orr = (cr * src_a + dr * inv + 127) / 255;
-                    const int og = (cg * src_a + dg * inv + 127) / 255;
-                    const int ob = (cb * src_a + db * inv + 127) / 255;
-                    dest[i] = (static_cast<uint32_t>(oa) << 24) |
-                              (static_cast<uint32_t>(orr) << 16) |
-                              (static_cast<uint32_t>(og) << 8) |
-                              static_cast<uint32_t>(ob);
+                auto blend_pixel = [](uint32_t& pixel, int sr, int sg, int sb, int sa) {
+                    const int inv = 255 - sa;
+                    const int da = static_cast<int>((pixel >> 24) & 0xFF);
+                    const int dr = static_cast<int>((pixel >> 16) & 0xFF);
+                    const int dg = static_cast<int>((pixel >> 8) & 0xFF);
+                    const int db = static_cast<int>(pixel & 0xFF);
+                    const int oa = (255 * sa + da * inv + 127) / 255;
+                    const int orr = (sr * sa + dr * inv + 127) / 255;
+                    const int og = (sg * sa + dg * inv + 127) / 255;
+                    const int ob = (sb * sa + db * inv + 127) / 255;
+                    pixel = (static_cast<uint32_t>(oa) << 24) |
+                            (static_cast<uint32_t>(orr) << 16) |
+                            (static_cast<uint32_t>(og) << 8) |
+                            static_cast<uint32_t>(ob);
+                };
+
+                const int r = outline_radius;
+                for (int py = 0; py < pixel_height; ++py) {
+                    for (int px = 0; px < pixel_width; ++px) {
+                        const int idx = py * pixel_width + px;
+                        const int own = static_cast<int>((mask[idx] >> 16) & 0xFF);
+                        int outline = own;
+                        auto take = [&](int nx, int ny) {
+                            if (nx >= 0 && ny >= 0 && nx < pixel_width && ny < pixel_height) {
+                                const int c = static_cast<int>(
+                                    (mask[ny * pixel_width + nx] >> 16) & 0xFF);
+                                if (c > outline)
+                                    outline = c;
+                            }
+                        };
+                        take(px - r, py - r);
+                        take(px, py - r);
+                        take(px + r, py - r);
+                        take(px - r, py);
+                        take(px + r, py);
+                        take(px - r, py + r);
+                        take(px, py + r);
+                        take(px + r, py + r);
+                        if (outline == 0)
+                            continue;
+                        uint32_t& pixel = dest[idx];
+                        if (outline_alpha > 0) {
+                            const int sa = outline * outline_alpha / 255;
+                            if (sa > 0)
+                                blend_pixel(pixel, 0, 0, 0, sa);
+                        }
+                        if (own > 0) {
+                            const int sa = own * alpha / 255;
+                            if (sa > 0)
+                                blend_pixel(pixel, cr, cg, cb, sa);
+                        }
+                    }
                 }
             };
 
-            draw_masked_text(big_font, number, pad_x, pad_y, reserve_width, content_height,
-                             DT_LEFT | DT_VCENTER, RGB(255, 255, 255), paused ? 175 : 255);
+            const COLORREF label_color = paused ? RGB(251, 191, 36) : RGB(240, 244, 248);
+            draw_outlined_text(label_font, row1_label, content_x, row1_y,
+                               label_column_width, row_height, DT_LEFT | DT_VCENTER,
+                               label_color, 245);
+
+            const float apm_width =
+                std::max(column_width, static_cast<float>(apm_value_size.cx));
+            draw_outlined_text(value_font, apm_value, col1_right - apm_width, row1_y,
+                               apm_width, row_height, DT_RIGHT | DT_VCENTER,
+                               RGB(255, 255, 255), paused ? 170 : 255);
+            if (show_fps) {
+                const float fps_width =
+                    std::max(column_width, static_cast<float>(fps_value_size.cx));
+                draw_outlined_text(value_font, fps_text, col2_right - fps_width, row1_y,
+                                   fps_width, row_height, DT_RIGHT | DT_VCENTER,
+                                   RGB(255, 255, 255), fps_value >= 0 ? 255 : 160);
+            }
             if (show_breakdown) {
-                const float column_x = pad_x + reserve_width + gap;
-                const float column_y = pad_y + (content_height - column_height) * 0.5f;
-                const COLORREF label_color = paused ? RGB(251, 191, 36) : RGB(56, 189, 248);
-                draw_masked_text(label_font, label, column_x, column_y, column_width,
-                                 static_cast<float>(label_size.cy), DT_LEFT, label_color, 255);
-                draw_masked_text(detail_font, detail, column_x,
-                                 column_y + static_cast<float>(label_size.cy) + line_gap,
-                                 column_width, static_cast<float>(detail_size.cy), DT_LEFT,
-                                 RGB(226, 232, 240), 245);
+                draw_outlined_text(label_font, row2_label, content_x, row2_y,
+                                   label_column_width, row_height, DT_LEFT | DT_VCENTER,
+                                   RGB(240, 244, 248), 225);
+                const float keys_width =
+                    std::max(column_width, static_cast<float>(keys_value_size.cx));
+                draw_outlined_text(value_font, keys_value, col1_right - keys_width, row2_y,
+                                   keys_width, row_height, DT_RIGHT | DT_VCENTER,
+                                   RGB(255, 255, 255), paused ? 160 : 235);
+                const float clicks_width =
+                    std::max(column_width, static_cast<float>(clicks_value_size.cx));
+                draw_outlined_text(value_font, clicks_value, col2_right - clicks_width,
+                                   row2_y, clicks_width, row_height,
+                                   DT_RIGHT | DT_VCENTER, RGB(255, 255, 255),
+                                   paused ? 160 : 235);
             }
             text_release_render_target(text_target);
         }
@@ -449,6 +478,8 @@ void Overlay::render()
     last_opacity_ = settings.overlay_opacity;
     last_scale_ = settings.overlay_scale;
     last_breakdown_ = show_breakdown;
+    last_fps_shown_ = show_fps;
+    last_fps_ = show_fps ? fps_value : -1;
     last_dpi_ = dpi_;
 }
 

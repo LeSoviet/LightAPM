@@ -21,6 +21,8 @@ g++ %CXXFLAGS% -municode -mwindows -static-libgcc -static-libstdc++ -o "build\Li
   "src\platform\util.cpp" ^
   "src\platform\storage.cpp" ^
   "src\platform\input_hook.cpp" ^
+  "src\platform\fps_monitor.cpp" ^
+  "src\platform\fps_task.cpp" ^
   "src\ui\theme.cpp" ^
   "src\ui\text.cpp" ^
   "src\ui\gfx.cpp" ^
@@ -28,7 +30,7 @@ g++ %CXXFLAGS% -municode -mwindows -static-libgcc -static-libstdc++ -o "build\Li
   "src\ui\overlay.cpp" ^
   "src\ui\tray.cpp" ^
   "build\LightAPM.res" ^
-  -lgdiplus -ldwrite -lgdi32 -luser32 -lshell32 -ladvapi32 -lole32 -luuid
+  -lgdiplus -ldwrite -lgdi32 -luser32 -lshell32 -ladvapi32 -lole32 -loleaut32 -luuid
 if errorlevel 1 (popd & exit /b 1)
 
 g++ %CXXFLAGS% -o "build\LightAPM-tests.exe" ^

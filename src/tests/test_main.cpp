@@ -301,6 +301,7 @@ static void test_settings_parse_and_clamp()
     CHECK(defaults.overlay_visible);
     CHECK(!defaults.overlay_click_through);
     CHECK(defaults.overlay_show_breakdown);
+    CHECK(!defaults.overlay_show_fps);
     CHECK(defaults.overlay_opacity == 85);
     CHECK(defaults.overlay_scale == 100);
     CHECK(defaults.overlay_anchor == kOverlayAnchorTopRight);
@@ -315,6 +316,7 @@ static void test_settings_parse_and_clamp()
         "overlay_visible=0\r\n"
         "overlay_click_through=1\r\n"
         "overlay_show_breakdown=0\r\n"
+        "overlay_show_fps=1\r\n"
         "overlay_opacity=5\r\n"
         "overlay_scale=999\r\n"
         "overlay_anchor=7\r\n"
@@ -328,6 +330,7 @@ static void test_settings_parse_and_clamp()
     CHECK(!parsed.overlay_visible);
     CHECK(parsed.overlay_click_through);
     CHECK(!parsed.overlay_show_breakdown);
+    CHECK(parsed.overlay_show_fps);
     CHECK(parsed.overlay_opacity == kOverlayOpacityMin);
     CHECK(parsed.overlay_scale == kOverlayScaleMax);
     CHECK(parsed.overlay_anchor == kOverlayAnchorBottomRight);
@@ -361,6 +364,7 @@ static void test_settings_parse_and_clamp()
     CHECK(roundtrip.overlay_visible == full.overlay_visible);
     CHECK(roundtrip.overlay_click_through == full.overlay_click_through);
     CHECK(roundtrip.overlay_show_breakdown == full.overlay_show_breakdown);
+    CHECK(roundtrip.overlay_show_fps == full.overlay_show_fps);
     CHECK(roundtrip.overlay_opacity == full.overlay_opacity);
     CHECK(roundtrip.overlay_scale == full.overlay_scale);
     CHECK(roundtrip.overlay_anchor == full.overlay_anchor);

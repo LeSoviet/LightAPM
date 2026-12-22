@@ -24,6 +24,7 @@ struct AppSettings {
     bool overlay_visible = true;
     bool overlay_click_through = false;
     bool overlay_show_breakdown = true;
+    bool overlay_show_fps = false;
     int overlay_opacity = 85;
     int overlay_scale = 100;
     int overlay_anchor = kOverlayAnchorTopRight;

@@ -44,5 +44,7 @@ private:
     int last_opacity_ = -1;
     int last_scale_ = -1;
     bool last_breakdown_ = false;
+    bool last_fps_shown_ = false;
+    int last_fps_ = -1;
     int last_dpi_ = -1;
 };

@@ -3,6 +3,15 @@
 #include <algorithm>
 #include <string>
 
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+
+#include "fps_monitor.h"
+#include "fps_task.h"
 #include "util.h"
 
 namespace {
@@ -12,7 +21,60 @@ namespace {
    enough not to flicker or spin the number. */
 constexpr UINT_PTR kTickTimerId = 1;
 constexpr UINT kTickIntervalMs = 100;
-constexpr int64_t kUiRefreshIntervalMs = 200;
+constexpr int64_t kUiRefreshIntervalMs = static_cast<int64_t>(kRefreshIntervalMs);
+
+std::wstring executable_path()
+{
+    std::wstring path(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD length =
+            GetModuleFileNameW(nullptr, &path[0], static_cast<DWORD>(path.size()));
+        if (length == 0)
+            return std::wstring();
+        if (length < path.size()) {
+            path.resize(length);
+            return path;
+        }
+        path.resize(path.size() * 2);
+    }
+}
+
+std::wstring directory_of(const std::wstring& path)
+{
+    const size_t slash = path.find_last_of(L"\\/");
+    return slash == std::wstring::npos ? std::wstring() : path.substr(0, slash);
+}
+
+bool relaunch_as_admin(bool minimized, DWORD* out_error)
+{
+    const std::wstring exe = executable_path();
+    if (exe.empty()) {
+        if (out_error)
+            *out_error = ERROR_FILE_NOT_FOUND;
+        return false;
+    }
+    std::wstring params = L"--takeover";
+    if (minimized)
+        params += L" --minimized";
+    const std::wstring directory = directory_of(exe);
+
+    SHELLEXECUTEINFOW info{};
+    info.cbSize = sizeof(info);
+    info.fMask = SEE_MASK_NOASYNC;
+    info.lpVerb = L"runas";
+    info.lpFile = exe.c_str();
+    info.lpParameters = params.c_str();
+    info.lpDirectory = directory.empty() ? nullptr : directory.c_str();
+    info.nShow = SW_SHOWNORMAL;
+    if (!ShellExecuteExW(&info)) {
+        if (out_error)
+            *out_error = GetLastError();
+        return false;
+    }
+    if (info.hProcess)
+        CloseHandle(info.hProcess);
+    return true;
+}
 
 } // namespace
 
@@ -93,11 +155,32 @@ bool App::init(HINSTANCE instance, bool start_minimized)
 
     if (!start_minimized_)
         show_main();
+
+    if (settings_.overlay_show_fps) {
+        if (fps_monitor_start()) {
+            if (!fps_task_matches_current_exe())
+                fps_task_ensure_installed();
+        } else if (fps_monitor_last_error() == ERROR_ACCESS_DENIED && !start_minimized_) {
+            if (fps_task_matches_current_exe() && fps_task_run()) {
+                request_quit();
+                return true;
+            }
+            if (confirm_relaunch_as_admin()) {
+                request_quit();
+                return true;
+            }
+            settings_.overlay_show_fps = false;
+            save_settings_now();
+        }
+    }
     return true;
 }
 
 void App::shutdown()
 {
+    fps_monitor_stop();
+    fps_available_ = false;
+    fps_ = 0;
     if (!finalized_) {
         tick();
         archive_current();
@@ -127,6 +210,9 @@ void App::request_quit()
 {
     if (quitting_)
         return;
+    fps_monitor_stop();
+    fps_available_ = false;
+    fps_ = 0;
     if (!finalized_) {
         tick();
         archive_current();
@@ -268,6 +354,7 @@ void App::tick()
     stats_ = engine_.stats();
     if (last_ui_refresh_ms_ == 0 || wall - last_ui_refresh_ms_ >= kUiRefreshIntervalMs) {
         last_ui_refresh_ms_ = wall;
+        update_fps();
         refresh_ui();
     }
 
@@ -355,6 +442,97 @@ void App::set_ignore_injected(bool enabled)
 void App::set_overlay_show_breakdown(bool enabled)
 {
     settings_.overlay_show_breakdown = enabled;
+    save_settings_now();
+    refresh_ui();
+}
+
+void App::update_fps()
+{
+    if (!fps_monitor_active()) {
+        fps_available_ = false;
+        fps_ = 0;
+        return;
+    }
+    std::uint32_t pid = 0;
+    HWND foreground = GetForegroundWindow();
+    if (foreground) {
+        DWORD window_pid = 0;
+        GetWindowThreadProcessId(foreground, &window_pid);
+        if (window_pid != GetCurrentProcessId())
+            pid = static_cast<std::uint32_t>(window_pid);
+    }
+    fps_monitor_set_target(pid);
+    const FpsReading reading = fps_monitor_read();
+    fps_available_ = reading.available;
+    fps_ = reading.fps;
+}
+
+bool App::confirm_relaunch_as_admin()
+{
+    const int choice = MessageBoxW(
+        main_window_.hwnd(),
+        L"LightAPM reads the frame rate with Windows ETW, the same method PresentMon uses, "
+        L"without injecting into games.\n\n"
+        L"Windows requires administrator permissions for this. "
+        L"Relaunch LightAPM as administrator now?",
+        L"LightAPM - FPS counter", MB_ICONINFORMATION | MB_OKCANCEL | MB_DEFBUTTON1);
+    if (choice != IDOK)
+        return false;
+
+    DWORD error = 0;
+    if (relaunch_as_admin(start_minimized_, &error))
+        return true;
+    if (error != ERROR_CANCELLED) {
+        const std::wstring message = L"LightAPM could not relaunch as administrator (Windows error " +
+                                     std::to_wstring(error) + L").";
+        MessageBoxW(main_window_.hwnd(), message.c_str(), L"LightAPM", MB_ICONERROR | MB_OK);
+    }
+    return false;
+}
+
+void App::set_overlay_show_fps(bool enabled)
+{
+    if (!enabled) {
+        if (settings_.overlay_show_fps || fps_monitor_active()) {
+            settings_.overlay_show_fps = false;
+            fps_monitor_stop();
+            fps_available_ = false;
+            fps_ = 0;
+            save_settings_now();
+            refresh_ui();
+        }
+        return;
+    }
+    if (settings_.overlay_show_fps && fps_monitor_active()) {
+        refresh_ui();
+        return;
+    }
+
+    settings_.overlay_show_fps = true;
+    save_settings_now();
+    if (fps_monitor_start()) {
+        if (!fps_task_matches_current_exe())
+            fps_task_ensure_installed();
+        refresh_ui();
+        return;
+    }
+
+    const DWORD error = fps_monitor_last_error();
+    if (error == ERROR_ACCESS_DENIED) {
+        if (fps_task_matches_current_exe() && fps_task_run()) {
+            request_quit();
+            return;
+        }
+        if (confirm_relaunch_as_admin()) {
+            request_quit();
+            return;
+        }
+    } else {
+        const std::wstring message = L"LightAPM could not start the FPS counter (Windows error " +
+                                     std::to_wstring(error) + L").";
+        MessageBoxW(main_window_.hwnd(), message.c_str(), L"LightAPM", MB_ICONERROR | MB_OK);
+    }
+    settings_.overlay_show_fps = false;
     save_settings_now();
     refresh_ui();
 }
@@ -456,6 +634,9 @@ void App::on_main_destroyed()
 
 void App::on_session_end()
 {
+    fps_monitor_stop();
+    fps_available_ = false;
+    fps_ = 0;
     tick();
     archive_current();
     engine_.reset();
@@ -510,6 +691,7 @@ void App::show_tray_menu()
         CMD_OPEN = 100,
         CMD_TOGGLE_OVERLAY,
         CMD_TOGGLE_CLICK_THROUGH,
+        CMD_TOGGLE_FPS,
         CMD_ANCHOR_TOP_LEFT,
         CMD_ANCHOR_TOP_RIGHT,
         CMD_ANCHOR_BOTTOM_LEFT,
@@ -531,6 +713,8 @@ void App::show_tray_menu()
                 CMD_TOGGLE_OVERLAY, L"Show overlay");
     AppendMenuW(menu, MF_STRING | (settings_.overlay_click_through ? MF_CHECKED : 0),
                 CMD_TOGGLE_CLICK_THROUGH, L"Click-through overlay");
+    AppendMenuW(menu, MF_STRING | (settings_.overlay_show_fps ? MF_CHECKED : 0),
+                CMD_TOGGLE_FPS, L"Show FPS counter");
 
     HMENU anchor_menu = CreatePopupMenu();
     if (anchor_menu) {
@@ -580,6 +764,9 @@ void App::show_tray_menu()
         break;
     case CMD_TOGGLE_CLICK_THROUGH:
         set_click_through(!settings_.overlay_click_through);
+        break;
+    case CMD_TOGGLE_FPS:
+        set_overlay_show_fps(!settings_.overlay_show_fps);
         break;
     case CMD_ANCHOR_TOP_LEFT:
         set_overlay_anchor(kOverlayAnchorTopLeft);

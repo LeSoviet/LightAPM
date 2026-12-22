@@ -141,6 +141,9 @@ AppSettings settings_from_text(const std::string& text)
         } else if (key == "overlay_show_breakdown") {
             if (parse_bool(value, flag))
                 settings.overlay_show_breakdown = flag;
+        } else if (key == "overlay_show_fps") {
+            if (parse_bool(value, flag))
+                settings.overlay_show_fps = flag;
         } else if (key == "overlay_opacity") {
             if (parse_int(value, number))
                 settings.overlay_opacity = number;
@@ -187,6 +190,8 @@ std::string settings_to_text(const AppSettings& settings)
     out += flag(settings.overlay_click_through);
     out += "\noverlay_show_breakdown=";
     out += flag(settings.overlay_show_breakdown);
+    out += "\noverlay_show_fps=";
+    out += flag(settings.overlay_show_fps);
     out += "\noverlay_opacity=";
     out += std::to_string(settings.overlay_opacity);
     out += "\noverlay_scale=";

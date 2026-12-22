@@ -55,15 +55,15 @@ bool MainWindow::DrawState::operator==(const DrawState& other) const
 {
     return std::tie(apm, keys_window, clicks_window, peak, average, total_keys, total_clicks,
                     elapsed_s, sample_count, sample_front, sample_back, paused, overlay_visible,
-                    click_through, breakdown, startup, count_keyboard, count_mouse,
+                    click_through, breakdown, show_fps, startup, count_keyboard, count_mouse,
                     ignore_injected, opacity, scale, anchor, dark, accent, history_size,
                     history_newest_start, history_newest_duration) ==
            std::tie(other.apm, other.keys_window, other.clicks_window, other.peak, other.average,
                     other.total_keys, other.total_clicks, other.elapsed_s, other.sample_count,
                     other.sample_front, other.sample_back, other.paused, other.overlay_visible,
-                    other.click_through, other.breakdown, other.startup, other.count_keyboard,
-                    other.count_mouse, other.ignore_injected, other.opacity, other.scale,
-                    other.anchor, other.dark, other.accent, other.history_size,
+                    other.click_through, other.breakdown, other.show_fps, other.startup,
+                    other.count_keyboard, other.count_mouse, other.ignore_injected, other.opacity,
+                    other.scale, other.anchor, other.dark, other.accent, other.history_size,
                     other.history_newest_start, other.history_newest_duration);
 }
 
@@ -219,22 +219,22 @@ void MainWindow::layout()
     const int inner_width = rc_options_.right - s(14) - inner_x;
     const int column_width = (inner_width - s(6)) / 2;
     const int column_two_x = inner_x + column_width + s(6);
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 7; ++i) {
         const int row = i / 2;
         const int column = i % 2;
         const int left = column == 0 ? inner_x : column_two_x;
-        const int top = rc_options_.top + s(32) + row * s(21);
-        rc_check_[i] = { left, top, left + column_width, top + s(21) };
+        const int top = rc_options_.top + s(26) + row * s(18);
+        rc_check_[i] = { left, top, left + column_width, top + s(18) };
     }
 
-    rc_opacity_track_ = { inner_x, rc_options_.top + s(126),
-                          inner_x + inner_width, rc_options_.top + s(130) };
+    rc_opacity_track_ = { inner_x, rc_options_.top + s(130),
+                          inner_x + inner_width, rc_options_.top + s(134) };
     rc_opacity_hit_ = { inner_x, rc_options_.top + s(116),
-                        inner_x + inner_width, rc_options_.top + s(140) };
-    rc_scale_track_ = { inner_x, rc_options_.top + s(168),
-                        inner_x + inner_width, rc_options_.top + s(172) };
-    rc_scale_hit_ = { inner_x, rc_options_.top + s(158),
-                      inner_x + inner_width, rc_options_.top + s(182) };
+                        inner_x + inner_width, rc_options_.top + s(144) };
+    rc_scale_track_ = { inner_x, rc_options_.top + s(166),
+                        inner_x + inner_width, rc_options_.top + s(170) };
+    rc_scale_hit_ = { inner_x, rc_options_.top + s(152),
+                      inner_x + inner_width, rc_options_.top + s(180) };
 }
 
 MainWindow::DrawState MainWindow::current_draw_state() const
@@ -262,6 +262,7 @@ MainWindow::DrawState MainWindow::current_draw_state() const
     state.overlay_visible = settings.overlay_visible;
     state.click_through = settings.overlay_click_through;
     state.breakdown = settings.overlay_show_breakdown;
+    state.show_fps = settings.overlay_show_fps;
     state.startup = app_->startup_enabled_live();
     state.count_keyboard = settings.count_keyboard;
     state.count_mouse = settings.count_mouse;
@@ -510,16 +511,17 @@ void MainWindow::paint(HDC target, int width, int height)
             int id;
             bool checked;
         };
-        const CheckDef checks[6] = {
+        const CheckDef checks[7] = {
             { L"Keyboard", ID_CHECK_KEYBOARD, settings.count_keyboard },
             { L"Mouse clicks", ID_CHECK_MOUSE, settings.count_mouse },
             { L"Ignore injected", ID_CHECK_INJECTED, settings.ignore_injected },
             { L"Start with Windows", ID_CHECK_STARTUP, app_->startup_enabled_live() },
             { L"Click-through", ID_CHECK_CLICK_THROUGH, settings.overlay_click_through },
-            { L"Overlay breakdown", ID_CHECK_BREAKDOWN, settings.overlay_show_breakdown },
+            { L"APM details", ID_CHECK_BREAKDOWN, settings.overlay_show_breakdown },
+            { L"Show FPS counter", ID_CHECK_FPS, settings.overlay_show_fps },
         };
 
-        for (int i = 0; i < 6; ++i) {
+        for (int i = 0; i < 7; ++i) {
             const RECT& row = rc_check_[i];
             const int id = checks[i].id;
             const bool hover = hover_id_ == id;
@@ -662,7 +664,7 @@ int MainWindow::hit_test(POINT pt) const
         return ID_OVERLAY;
     if (point_in(rc_clear_, pt) && app_ && !app_->history().empty())
         return ID_CLEAR;
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 7; ++i) {
         if (point_in(rc_check_[i], pt))
             return ID_CHECK_KEYBOARD + i;
     }
@@ -806,6 +808,9 @@ void MainWindow::activate(int id)
         break;
     case ID_CHECK_BREAKDOWN:
         app_->set_overlay_show_breakdown(!settings.overlay_show_breakdown);
+        break;
+    case ID_CHECK_FPS:
+        app_->set_overlay_show_fps(!settings.overlay_show_fps);
         break;
     default:
         break;

@@ -60,6 +60,8 @@ public:
     const std::vector<SessionRecord>& history() const { return history_; }
     bool paused() const { return paused_; }
     bool overlay_visible() const { return settings_.overlay_visible; }
+    bool fps_available() const { return fps_available_; }
+    int fps() const { return fps_; }
     bool startup_enabled_live() const;
     void save_settings_now();
 
@@ -72,6 +74,7 @@ public:
     void set_count_mouse(bool enabled);
     void set_ignore_injected(bool enabled);
     void set_overlay_show_breakdown(bool enabled);
+    void set_overlay_show_fps(bool enabled);
     void set_startup(bool enabled);
     void set_overlay_opacity(int percent, bool save);
     void set_overlay_scale(int percent, bool save);
@@ -83,6 +86,8 @@ public:
 private:
     void tick();
     void refresh_ui();
+    void update_fps();
+    bool confirm_relaunch_as_admin();
     void archive_current();
     void update_tooltip(bool force);
     void show_tray_menu();
@@ -104,6 +109,8 @@ private:
     bool storage_ok_ = false;
     bool hooks_started_ = false;
     bool paused_ = false;
+    bool fps_available_ = false;
+    int fps_ = 0;
     bool quitting_ = false;
     bool finalized_ = false;
     bool start_minimized_ = false;
