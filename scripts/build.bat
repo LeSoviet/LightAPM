@@ -11,7 +11,9 @@ popd
 pushd "%ROOT%"
 set "CXXFLAGS=-std=c++17 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -Isrc -Isrc/core -Isrc/platform -Isrc/ui"
 
-g++ %CXXFLAGS% -municode -mwindows -static-libgcc -static-libstdc++ -o "build\LightAPM.exe" ^
+rem The embedded manifest replaces MinGW's default manifest; newer WinLibs
+rem toolchains otherwise link both and warn about merging non-default manifests.
+g++ %CXXFLAGS% -municode -mwindows -specs="%ROOT%\scripts\no-default-manifest.specs" -static-libgcc -static-libstdc++ -o "build\LightAPM.exe" ^
   "src\main.cpp" ^
   "src\app.cpp" ^
   "src\core\apm_engine.cpp" ^

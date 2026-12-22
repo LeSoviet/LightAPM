@@ -32,14 +32,20 @@ struct ComScope {
 
 void enable_per_monitor_dpi()
 {
+    /* The embedded manifest declares PerMonitorV2 for modern Windows; this
+       runtime fallback keeps older toolchains and Windows builds covered. */
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
     if (!user32)
         return;
     using SetProcessDpiAwarenessContextFn = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
     auto set_context = reinterpret_cast<SetProcessDpiAwarenessContextFn>(
         reinterpret_cast<void*>(GetProcAddress(user32, "SetProcessDpiAwarenessContext")));
-    if (set_context && set_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
-        return;
+    if (set_context) {
+        if (set_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+            return;
+        if (GetLastError() == ERROR_ACCESS_DENIED)
+            return; // Already set by the manifest.
+    }
     using SetProcessDpiAwareFn = BOOL(WINAPI*)();
     auto set_aware = reinterpret_cast<SetProcessDpiAwareFn>(
         reinterpret_cast<void*>(GetProcAddress(user32, "SetProcessDPIAware")));
