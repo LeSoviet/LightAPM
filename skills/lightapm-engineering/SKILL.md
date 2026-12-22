@@ -44,10 +44,10 @@ description: Work on LightAPM's APM engine, global input hook, Win32 main window
 
 ### UI (`src\ui\main_window.*`, `overlay.*`)
 
-- Main window: fixed 600x628 logical, custom painted through `Canvas` + DirectWrite. All coordinates logical via `s()`, DPI aware (`WM_DPICHANGED`).
-- Header: title only; PAUSED pill only when paused. No theme switch, no LIVE pill. Theme always follows Windows (`theme.*`).
-- Layout: hero 48..140 (big APM 50 px), graph 148..286 with plot left +44 for tick labels, stats 294..352, buttons 360..392, options/history 400..588, footer 594..614.
-- History card: title `History` + Clear, summary `Best <peak> · <n> sessions` (`format_history_summary`), up to 3 rows of 45 logical px with app name/fallback `Session` (`app_display_text`), full local date/time, peak/average, duration, action count, and an accent `Best` marker for the all-time peak. Keep these within 400..588 without touching the 600x628 height.
+- Main window: fixed 600x708 logical, custom painted through `Canvas` + DirectWrite. All coordinates logical via `s()`, DPI aware (`WM_DPICHANGED`).
+- Header: no title text; PAUSED pill only when paused. No theme switch, no LIVE pill. Theme always follows Windows (`theme.*`).
+- Layout: hero 48..140 (big APM 50 px), graph 148..286 with plot left +44 for tick labels, stats 294..352, buttons 360..392, options/history 400..664, footer 672..692 with a 16 px bottom margin in the 708 height. Options checkboxes are 20 px rows on a 26 px pitch; opacity/scale tracks are 6 px tall at 584..590 and 636..642; the history title/summary sit at 412..432 and 436..452.
+- History card: title `History` + Clear, summary `Best <peak> · <n> sessions` (`format_history_summary`), up to 3 rows of 62 logical px starting at 460 with app name/fallback `Session` (`app_display_text`, ellipsized to fit the measured app column), full local date/time, peak/average, duration, action count, and an accent `Best` marker for the all-time peak. Keep these within 400..664 without touching the 600x708 height.
 - Graph axis: five ticks; default 0/100/200/300/400; adaptive steps `{100, 200, 250, 500, 1000, 2000, 2500, 5000}` so `step * 4 >= max(samples, current APM)`.
 - `Canvas::text` adds `DT_VCENTER | DT_SINGLELINE`; `text_draw` seeds the DirectWrite render target from the canvas DC before drawing and copies back only the glyph box, so overlapping rects never erase earlier text.
 - Overlay: `WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE` (+ `WS_EX_TRANSPARENT` click-through). Left drag, right click shows main, position clamped/saved. Width follows actual digits; no 3-digit reserve. Corner anchors (`overlay_anchor`, 12 px margin) are recomputed on every render; free positions persist as `overlay_x/y` and dragging clears the anchor. Padding 8x4 (x/y), gap 8, line gap 2, radius 14, big font 34 at 100%. The main window is normal z-order and must never be made topmost.
@@ -70,6 +70,7 @@ description: Work on LightAPM's APM engine, global input hook, Win32 main window
 
 ## Verification Checklist
 
+- **Delivery (every edit/fix/feature):** after the checks below, leave the freshly built app running for the user via the `LightAPM FPS` scheduled task (`schtasks /End`, rebuild, `schtasks /Run`, confirm process/window visible). Source edits, build output or tests alone are not a deliverable; if the task/elevation cannot be started, report which build/version remains running.
 - `scripts\build.bat` ends with `TEST_OK <n> checks` and `BUILD_OK`.
 - Hold a key: counts once, decays continuously (roughly 37 % left after 6 s).
 - Pause/resume, reset (archives only relevant sessions and returns to idle), 5 min auto-idle end, trivial sessions discarded, history entry with app tag, Clear, hotkeys, tray, `--minimized`, `--quit`, single instance.
