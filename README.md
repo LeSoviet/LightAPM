@@ -22,7 +22,7 @@ Native C++17 / Win32, single executable, no installer, service, driver or admini
 
 ## Download
 
-Download `LightAPM-v1.0.0-win64.zip` from [Releases](https://github.com/LeSoviet/LightAPM/releases/latest), unzip it and run `LightAPM.exe`.
+Download the latest `LightAPM-v*-win64.zip` from [Releases](https://github.com/LeSoviet/LightAPM/releases/latest), unzip it and run `LightAPM.exe`.
 
 ## Screenshots
 
