@@ -235,7 +235,8 @@ void Overlay::render()
         detail_size = measure_text(measure_graphics, detail, detail_font);
     }
 
-    const float pad = 12.0f * scale;
+    const float pad_x = 8.0f * scale;
+    const float pad_y = 4.0f * scale;
     const float gap = 8.0f * scale;
     const float line_gap = 2.0f * scale;
     /* Width follows the actual digit count so 1- and 2-digit values stay tight. */
@@ -246,8 +247,8 @@ void Overlay::render()
                                     ? label_size.Height + line_gap + detail_size.Height
                                     : label_size.Height;
     const float content_height = std::max(number_size.Height, column_height);
-    const int pixel_width = std::max(1, static_cast<int>(std::ceil(pad * 2.0f + reserve_width + gap + column_width)));
-    const int pixel_height = std::max(1, static_cast<int>(std::ceil(pad * 2.0f + content_height)));
+    const int pixel_width = std::max(1, static_cast<int>(std::ceil(pad_x * 2.0f + reserve_width + gap + column_width)));
+    const int pixel_height = std::max(1, static_cast<int>(std::ceil(pad_y * 2.0f + content_height)));
 
     RECT window_rect{};
     GetWindowRect(hwnd_, &window_rect);
@@ -324,13 +325,13 @@ void Overlay::render()
                                       : Color(scaled_alpha(255, opacity), 56, 189, 248);
         const Color detail_color = Color(scaled_alpha(230, opacity), 203, 213, 225);
 
-        const RectF number_rect(pad, pad, reserve_width, content_height);
+        const RectF number_rect(pad_x, pad_y, reserve_width, content_height);
         draw_text(graphics, number, big_font, number_rect,
                   StringAlignmentNear, StringAlignmentCenter, number_color);
 
-        const float column_x = pad + reserve_width + gap;
+        const float column_x = pad_x + reserve_width + gap;
         if (show_breakdown) {
-            const float column_y = pad + (content_height - column_height) * 0.5f;
+            const float column_y = pad_y + (content_height - column_height) * 0.5f;
             const RectF label_rect(column_x, column_y, column_width, label_size.Height);
             const RectF detail_rect(column_x, column_y + label_size.Height + line_gap,
                                     column_width, detail_size.Height);
@@ -339,7 +340,7 @@ void Overlay::render()
             draw_text(graphics, detail, detail_font, detail_rect,
                       StringAlignmentNear, StringAlignmentNear, detail_color);
         } else {
-            const RectF label_rect(column_x, pad, column_width, content_height);
+            const RectF label_rect(column_x, pad_y, column_width, content_height);
             draw_text(graphics, label, label_font, label_rect,
                       StringAlignmentNear, StringAlignmentCenter, label_color);
         }
