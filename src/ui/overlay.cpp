@@ -266,7 +266,17 @@ void Overlay::render()
     const int work_width = static_cast<int>(work.right - work.left);
     const int work_height = static_cast<int>(work.bottom - work.top);
 
-    if (settings.overlay_anchor == kOverlayAnchorTopLeft) {
+    if (dragging_) {
+        /* Keep the live drag position: settings still hold the old anchor or
+           saved position until WM_LBUTTONUP, so any timer-driven repaint mid-drag
+           must not snap the overlay back. */
+        x = pixel_width >= work_width
+                ? static_cast<int>(work.left)
+                : std::clamp(x, static_cast<int>(work.left), static_cast<int>(work.right) - pixel_width);
+        y = pixel_height >= work_height
+                ? static_cast<int>(work.top)
+                : std::clamp(y, static_cast<int>(work.top), static_cast<int>(work.bottom) - pixel_height);
+    } else if (settings.overlay_anchor == kOverlayAnchorTopLeft) {
         x = static_cast<int>(work.left) + margin;
         y = static_cast<int>(work.top) + margin;
     } else if (settings.overlay_anchor == kOverlayAnchorTopRight) {
@@ -465,7 +475,14 @@ LRESULT Overlay::handle(UINT msg, WPARAM wparam, LPARAM lparam)
         return 0;
 
     case WM_CAPTURECHANGED:
-        dragging_ = false;
+        if (dragging_) {
+            dragging_ = false;
+            if (app_ && hwnd_) {
+                RECT rect{};
+                GetWindowRect(hwnd_, &rect);
+                app_->set_overlay_position(rect.left, rect.top);
+            }
+        }
         return 0;
 
     case WM_RBUTTONUP:
