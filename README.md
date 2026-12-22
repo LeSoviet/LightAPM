@@ -28,8 +28,6 @@ Download the latest `LightAPM-v*-win64.zip` from [Releases](https://github.com/L
 
 ![LightAPM main window](docs/screenshots/main-window.png)
 
-![LightAPM overlay](docs/screenshots/overlay.png)
-
 ## Usage
 
 Run `LightAPM.exe`. The main window and overlay appear; the overlay stays above games and other apps.
