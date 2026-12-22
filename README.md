@@ -15,7 +15,7 @@ Native C++17 / Win32, single executable. No installer, service or driver; it run
 - **Live APM with smooth decay:** each key press or click adds to the rate and decays continuously, so it never stays stuck.
 - **Accurate counting:** one action per press/release cycle; held keys (OS auto-repeat) count once; injected input is ignored by default.
 - **Compact overlay:** topmost, draggable, resizable and opacity-controlled, with screen-corner anchors, click-through and right-click to open the main window. Dota netgraph-like style: `APM / FPS` and optional `KEYS / CLICKS` rows, fixed size, white outlined uppercase text, `--` when FPS has no reading.
-- **Optional FPS counter:** foreground app frame rate from Windows ETW present events (DXGI, D3D9 and DxgKrnl, same source as PresentMon), with no injection or hooks. The first use prompts to relaunch as administrator; an on-demand **LightAPM FPS** scheduled task prevents future UAC prompts.
+- **Optional FPS counter:** foreground app frame rate from vendor-neutral Windows ETW present events (DXGI, D3D9 and DxgKrnl, the same event family PresentMon consumes), with no injection or hooks and no vendor SDKs. The first use prompts to relaunch as administrator; an on-demand **LightAPM FPS** scheduled task prevents future UAC prompts.
 - **Main window:** current APM, peak and average, 5-minute activity graph, session totals, history and options.
 - **Hotkeys and tray:** `Ctrl+Shift+O` overlay, `Ctrl+Shift+R` reset, `Ctrl+Shift+P` pause, `Ctrl+Shift+C` click-through. Tray menu for overlay options, FPS, pause, reset, Start with Windows and quit.
 - **Windows integration:** follows the Windows light/dark theme and accent color, per-monitor DPI aware, single instance, portable data in `%APPDATA%\LightAPM`.
@@ -34,12 +34,22 @@ Run `LightAPM.exe` (`--minimized` starts in the tray, `--quit` closes the runnin
 - **Click-through** passes mouse input to the game; toggle it from the overlay options, tray menu or `Ctrl+Shift+C`.
 - Right-click the overlay to open the main window. Reset archives the current session to history; Clear empties the list.
 
-## Notes
+## Compatibility and limitations
 
-- Windows 10/11 x64; uses only built-in Windows DLLs (GDI+, DirectWrite, shell, advapi32, ole32, Task Scheduler COM).
-- Works over borderless/windowed games; exclusive fullscreen may cover the overlay.
-- Settings live in `%APPDATA%\LightAPM\config.ini`; history in `%APPDATA%\LightAPM\history.csv`.
-- FPS follows the foreground process only; some Vulkan/OpenGL games are covered through kernel present events. The **Start with Windows** entry starts non-elevated, so FPS stays `--` there unless the account is in Performance Log Users.
+| Area | Windows 10 22H2 x64 | Windows 11 x64 | Notes |
+|---|---|---|---|
+| APM counting, overlay, stats, history | Supported | Supported | No administrator rights needed. |
+| FPS counter with administrator rights or Performance Log Users | Supported | Supported | Uses ETW present events; see limitations below. |
+| FPS counter as a standard user | Not available (`--`) | Not available (`--`) | Windows blocks ETW trace sessions; enabling FPS offers an elevated relaunch or the **LightAPM FPS** task. |
+| Start with Windows (`--minimized`) | Supported | Supported | Runs non-elevated, so FPS stays `--` unless the account is in Performance Log Users or LightAPM is started elevated separately. |
+| Other Windows versions or architectures | Untested / unsupported | Untested / unsupported | The release is built for x64 Windows 10 22H2 and Windows 11. |
+
+- **ETW permissions:** Microsoft requires administrators or members of the **Performance Log Users** group to control event tracing sessions ([Microsoft documentation](https://learn.microsoft.com/en-us/windows/win32/etw/controlling-event-tracing-sessions)). Without either, FPS shows `--`. Membership can expose sensitive system telemetry, so grant it only when needed. Enabling FPS can relaunch as administrator once and installs the on-demand **LightAPM FPS** task to avoid future UAC prompts; `--minimized` startup never prompts or runs that task.
+- **FPS source:** reads OS ETW present events from `Microsoft-Windows-DXGI`, `Microsoft-Windows-D3D9` and `Microsoft-Windows-DxgKrnl`. It is vendor-neutral across NVIDIA, AMD and Intel and uses the same event family as PresentMon, not vendor SDKs. There is no DLL injection and no graphics API hooking, but the game and Windows must still emit the present events (for example, some Vulkan/OpenGL games only expose kernel present-history events).
+- **ETW limits and restrictions:** Windows limits the number of active ETW sessions; if the global limit is reached, LightAPM reports the error and FPS stays `--` until other tracing sessions close. Group policy, security/EDR software or anti-cheat can also restrict trace sessions or present providers.
+- **Fullscreen and anti-cheat:** the overlay is a topmost layered window and works over borderless/windowed games; exclusive fullscreen may cover or hide it. Anti-cheat software may block overlays or ETW present events. LightAPM does not bypass anti-cheat and compatibility is not guaranteed.
+- **Hybrid GPU and multi-swapchain:** FPS follows the foreground process only and counts all present events from that process ID. Hybrid/multi-GPU systems, multiple monitors, compositors, multiple swapchains or frame-generation features in the same process can overcount or make readings unstable; frames are not attributed per GPU or swapchain.
+- **Overlay:** one overlay only, positioned in a monitor work area; it may be covered by exclusive fullscreen, the secure desktop or other topmost windows. Settings live in `%APPDATA%\LightAPM\config.ini`; history in `%APPDATA%\LightAPM\history.csv`.
 - Each action adds `10 APM` (6 s time constant) and decays by `exp(-dt / 6 s)`; a sustained `R` actions/s settles at `60 × R` APM.
 
 ## Building
