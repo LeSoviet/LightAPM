@@ -45,6 +45,17 @@ std::wstring directory_of(const std::wstring& path)
     return slash == std::wstring::npos ? std::wstring() : path.substr(0, slash);
 }
 
+std::wstring fps_start_error_text(DWORD error)
+{
+    if (error == ERROR_NO_SYSTEM_RESOURCES) {
+        return L"LightAPM could not start the FPS counter because Windows has reached "
+               L"its limit of active ETW tracing sessions. Close other tracing or "
+               L"performance tools and try again.";
+    }
+    return L"LightAPM could not start the FPS counter (Windows error " +
+           std::to_wstring(error) + L").";
+}
+
 bool relaunch_as_admin(bool minimized, DWORD* out_error)
 {
     const std::wstring exe = executable_path();
@@ -160,15 +171,26 @@ bool App::init(HINSTANCE instance, bool start_minimized)
         if (fps_monitor_start()) {
             if (!fps_task_matches_current_exe())
                 fps_task_ensure_installed();
-        } else if (fps_monitor_last_error() == ERROR_ACCESS_DENIED && !start_minimized_) {
-            if (fps_task_matches_current_exe() && fps_task_run()) {
-                request_quit();
-                return true;
+        } else if (fps_monitor_last_error() == ERROR_ACCESS_DENIED) {
+            /* Only access denied is a permissions problem worth asking about;
+               --minimized startup stays silent and keeps the saved toggle. */
+            if (!start_minimized_) {
+                if (fps_task_matches_current_exe() && fps_task_run()) {
+                    request_quit();
+                    return true;
+                }
+                if (confirm_relaunch_as_admin()) {
+                    request_quit();
+                    return true;
+                }
+                settings_.overlay_show_fps = false;
+                save_settings_now();
             }
-            if (confirm_relaunch_as_admin()) {
-                request_quit();
-                return true;
-            }
+        } else if (!start_minimized_) {
+            const DWORD error = fps_monitor_last_error();
+            const std::wstring message = fps_start_error_text(error);
+            MessageBoxW(main_window_.hwnd(), message.c_str(), L"LightAPM",
+                        MB_ICONERROR | MB_OK);
             settings_.overlay_show_fps = false;
             save_settings_now();
         }
@@ -528,8 +550,7 @@ void App::set_overlay_show_fps(bool enabled)
             return;
         }
     } else {
-        const std::wstring message = L"LightAPM could not start the FPS counter (Windows error " +
-                                     std::to_wstring(error) + L").";
+        const std::wstring message = fps_start_error_text(error);
         MessageBoxW(main_window_.hwnd(), message.c_str(), L"LightAPM", MB_ICONERROR | MB_OK);
     }
     settings_.overlay_show_fps = false;

@@ -18,6 +18,8 @@
 #include <evntrace.h>
 #include <objbase.h>
 
+#include "fps_ring.h"
+
 #ifndef EVENT_FILTER_TYPE_EVENT_ID
 #define EVENT_FILTER_TYPE_EVENT_ID 0x80000200
 #endif
@@ -30,9 +32,6 @@ namespace {
 constexpr wchar_t kSessionStem[] = L"LightAPM-FPS";
 constexpr ULONG kMsFlushInterval = kRefreshIntervalMs;
 constexpr ULONG kFlushIntervalSeconds = 1;
-constexpr size_t kRingCapacity = 2048;
-constexpr double kFpsWindowSeconds = 1.0;
-constexpr double kStaleSeconds = 4.0;
 constexpr ULONG kMaxEventFilterIds = 16;
 
 struct EventFilterEventId {
@@ -102,74 +101,12 @@ bool is_windows_11_or_greater()
            (info.dwMajorVersion == 10 && info.dwBuildNumber >= 22000);
 }
 
-struct StampRing {
-    uint64_t stamps[kRingCapacity]{};
-    size_t count = 0;
-    size_t next = 0;
-
-    void clear()
-    {
-        count = 0;
-        next = 0;
-    }
-
-    void push(uint64_t ts)
-    {
-        stamps[next] = ts;
-        next = (next + 1) % kRingCapacity;
-        if (count < kRingCapacity)
-            ++count;
-    }
-
-    double fps(uint64_t now, uint64_t freq) const
-    {
-        if (count < 2 || freq == 0)
-            return 0.0;
-
-        uint64_t newest = 0;
-        for (size_t i = 0; i < count; ++i) {
-            if (stamps[i] > newest)
-                newest = stamps[i];
-        }
-        if (newest == 0)
-            return 0.0;
-
-        const uint64_t stale_ticks =
-            static_cast<uint64_t>(kStaleSeconds * static_cast<double>(freq));
-        if (now > newest && now - newest > stale_ticks)
-            return 0.0;
-
-        const uint64_t window_ticks =
-            static_cast<uint64_t>(kFpsWindowSeconds * static_cast<double>(freq));
-        const uint64_t lower_bound = newest > window_ticks ? newest - window_ticks : 0;
-
-        size_t in_window = 0;
-        uint64_t oldest = newest;
-        for (size_t i = 0; i < count; ++i) {
-            const uint64_t ts = stamps[i];
-            if (ts >= lower_bound && ts <= newest) {
-                if (ts < oldest)
-                    oldest = ts;
-                ++in_window;
-            }
-        }
-        if (in_window < 2 || newest <= oldest)
-            return 0.0;
-
-        const double span_seconds =
-            static_cast<double>(newest - oldest) / static_cast<double>(freq);
-        if (span_seconds <= 0.0)
-            return 0.0;
-        return static_cast<double>(in_window - 1) / span_seconds;
-    }
-};
-
 struct SharedState {
     std::mutex mutex;
     std::atomic<uint32_t> target_pid{ 0 };
-    StampRing runtime_start;
-    StampRing runtime_stop;
-    StampRing kernel;
+    FpsStampRing runtime_start;
+    FpsStampRing runtime_stop;
+    FpsStampRing kernel;
     uint64_t last_kernel_ts = 0;
 };
 
@@ -393,7 +330,10 @@ bool fps_monitor_start()
 
     TRACEHANDLE session = 0;
     ULONG status = start_trace_session(session, g_session_name, session_guid, true);
-    if (status != ERROR_SUCCESS && status != ERROR_ACCESS_DENIED)
+    /* Only fall back to the coarser second-based flush timer when the
+       millisecond timer flag itself is rejected. Access denied, stale-session
+       conflicts and exhausted session slots must not open a second session. */
+    if (status == ERROR_INVALID_PARAMETER || status == ERROR_NOT_SUPPORTED)
         status = start_trace_session(session, g_session_name, session_guid, false);
     if (status != ERROR_SUCCESS) {
         g_last_error = status;
@@ -420,14 +360,32 @@ bool fps_monitor_start()
         { &kD3d9Provider, 0x8000000000000002ULL,
           d3d9_ids, sizeof(d3d9_ids) / sizeof(d3d9_ids[0]) },
     };
+    int enabled_providers = 0;
+    ULONG first_provider_error = ERROR_SUCCESS;
+    bool any_access_denied = false;
     for (const ProviderSpec& spec : specs) {
         status = enable_provider(session, session_guid, *spec.guid, spec.keyword,
                                  spec.ids, spec.id_count);
-        if (status != ERROR_SUCCESS) {
-            stop_trace_session(session, g_session_name);
-            g_last_error = status;
-            return false;
+        if (status == ERROR_SUCCESS) {
+            ++enabled_providers;
+            continue;
         }
+        if (first_provider_error == ERROR_SUCCESS)
+            first_provider_error = status;
+        if (status == ERROR_ACCESS_DENIED)
+            any_access_denied = true;
+    }
+    /* A missing optional provider (for example D3D9 on a minimal image) must
+       not disable the whole FPS counter; keep going with whichever present
+       providers Windows accepts. */
+    if (enabled_providers == 0) {
+        stop_trace_session(session, g_session_name);
+        g_last_error = any_access_denied
+                           ? ERROR_ACCESS_DENIED
+                           : (first_provider_error != ERROR_SUCCESS
+                                  ? first_provider_error
+                                  : ERROR_GEN_FAILURE);
+        return false;
     }
 
     g_ready_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);

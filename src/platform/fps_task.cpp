@@ -179,6 +179,7 @@ bool fps_task_ensure_installed()
         }
 
         const std::wstring exe = executable_path();
+        bool action_ok = false;
         if (SUCCEEDED(definition->get_Actions(&actions)) && actions && !exe.empty()) {
             if (SUCCEEDED(actions->Create(TASK_ACTION_EXEC, &action)) && action &&
                 SUCCEEDED(action->QueryInterface(kIidExecAction,
@@ -186,12 +187,12 @@ bool fps_task_ensure_installed()
                 exec) {
                 Bstr path(exe);
                 Bstr arguments(L"--takeover");
-                exec->put_Path(path);
-                exec->put_Arguments(arguments);
+                action_ok = SUCCEEDED(exec->put_Path(path)) &&
+                            SUCCEEDED(exec->put_Arguments(arguments));
             }
         }
 
-        if (!sid.empty() && !exe.empty()) {
+        if (!sid.empty() && !exe.empty() && action_ok) {
             Bstr name(kTaskName);
             VARIANT user;
             VariantInit(&user);
@@ -239,6 +240,7 @@ bool fps_task_matches_current_exe()
     ITaskFolder* folder = nullptr;
     IRegisteredTask* task = nullptr;
     ITaskDefinition* definition = nullptr;
+    IPrincipal* principal = nullptr;
     IActionCollection* actions = nullptr;
     IAction* action = nullptr;
     IExecAction* exec = nullptr;
@@ -246,31 +248,47 @@ bool fps_task_matches_current_exe()
     Bstr root(L"\\");
     Bstr name(kTaskName);
     if (SUCCEEDED(service->GetFolder(root, &folder)) && folder &&
-        SUCCEEDED(folder->GetTask(name, &task)) && task &&
-        SUCCEEDED(task->get_Definition(&definition)) && definition &&
-        SUCCEEDED(definition->get_Actions(&actions)) && actions) {
-        LONG count = 0;
-        if (SUCCEEDED(actions->get_Count(&count)) && count == 1) {
-            if (SUCCEEDED(actions->get_Item(1, &action)) && action &&
-                SUCCEEDED(action->QueryInterface(kIidExecAction,
-                                                 reinterpret_cast<void**>(&exec))) &&
-                exec) {
-                BSTR path = nullptr;
-                BSTR arguments = nullptr;
-                if (SUCCEEDED(exec->get_Path(&path)) && path &&
-                    SUCCEEDED(exec->get_Arguments(&arguments))) {
-                    const std::wstring task_path = take_bstr(path);
-                    path = nullptr;
-                    const std::wstring task_arguments = take_bstr(arguments);
-                    arguments = nullptr;
-                    const std::wstring exe = executable_path();
-                    matches = !exe.empty() && _wcsicmp(task_path.c_str(), exe.c_str()) == 0 &&
-                              task_arguments.find(L"--takeover") != std::wstring::npos;
+        SUCCEEDED(folder->GetTask(name, &task)) && task) {
+        VARIANT_BOOL enabled = VARIANT_FALSE;
+        bool task_ok = SUCCEEDED(task->get_Enabled(&enabled)) && enabled == VARIANT_TRUE;
+        if (task_ok &&
+            SUCCEEDED(task->get_Definition(&definition)) && definition &&
+            SUCCEEDED(definition->get_Principal(&principal)) && principal) {
+            TASK_RUNLEVEL_TYPE run_level = TASK_RUNLEVEL_LUA;
+            TASK_LOGON_TYPE logon_type = TASK_LOGON_NONE;
+            task_ok = SUCCEEDED(principal->get_RunLevel(&run_level)) &&
+                      run_level == TASK_RUNLEVEL_HIGHEST &&
+                      SUCCEEDED(principal->get_LogonType(&logon_type)) &&
+                      logon_type == TASK_LOGON_INTERACTIVE_TOKEN;
+        } else {
+            task_ok = false;
+        }
+        if (task_ok &&
+            SUCCEEDED(definition->get_Actions(&actions)) && actions) {
+            LONG count = 0;
+            if (SUCCEEDED(actions->get_Count(&count)) && count == 1) {
+                if (SUCCEEDED(actions->get_Item(1, &action)) && action &&
+                    SUCCEEDED(action->QueryInterface(kIidExecAction,
+                                                     reinterpret_cast<void**>(&exec))) &&
+                    exec) {
+                    BSTR path = nullptr;
+                    BSTR arguments = nullptr;
+                    if (SUCCEEDED(exec->get_Path(&path)) && path &&
+                        SUCCEEDED(exec->get_Arguments(&arguments))) {
+                        const std::wstring task_path = take_bstr(path);
+                        path = nullptr;
+                        const std::wstring task_arguments = take_bstr(arguments);
+                        arguments = nullptr;
+                        const std::wstring exe = executable_path();
+                        matches = !exe.empty() &&
+                                  _wcsicmp(task_path.c_str(), exe.c_str()) == 0 &&
+                                  task_arguments.find(L"--takeover") != std::wstring::npos;
+                    }
+                    if (path)
+                        SysFreeString(path);
+                    if (arguments)
+                        SysFreeString(arguments);
                 }
-                if (path)
-                    SysFreeString(path);
-                if (arguments)
-                    SysFreeString(arguments);
             }
         }
     }
@@ -281,6 +299,8 @@ bool fps_task_matches_current_exe()
         action->Release();
     if (actions)
         actions->Release();
+    if (principal)
+        principal->Release();
     if (definition)
         definition->Release();
     if (task)

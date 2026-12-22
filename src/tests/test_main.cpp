@@ -4,6 +4,7 @@
 
 #include "apm_engine.h"
 #include "format.h"
+#include "fps_ring.h"
 #include "input_filter.h"
 #include "settings.h"
 
@@ -431,6 +432,28 @@ static void test_history_text()
     CHECK(history_from_text("").empty());
 }
 
+static void test_fps_stamp_ring()
+{
+    FpsStampRing ring;
+    const uint64_t freq = 1000; // ticks per second
+    CHECK(ring.fps(0, freq) == 0.0);
+    ring.push(1000);
+    CHECK(ring.fps(1000, freq) == 0.0);
+    ring.push(1250);
+    CHECK(ring.fps(1250, freq) == 4.0);
+    ring.push(1500);
+    ring.push(1750);
+    ring.push(2000);
+    CHECK(ring.fps(2000, freq) == 4.0);
+    CHECK(ring.fps(6100, freq) == 0.0); // Older than 4 s is stale.
+    CHECK(ring.fps(2000, 0) == 0.0);
+
+    ring.clear();
+    for (int i = 0; i < static_cast<int>(FpsStampRing::kCapacity) + 52; ++i)
+        ring.push(static_cast<uint64_t>(i) * 10 + 1); // 100 Hz, wraps the ring.
+    CHECK(ring.fps(2100 * 10, freq) == 100.0);
+}
+
 int main()
 {
     test_engine_empty_state();
@@ -447,6 +470,7 @@ int main()
     test_format_helpers();
     test_settings_parse_and_clamp();
     test_history_text();
+    test_fps_stamp_ring();
 
     if (g_failures == 0) {
         std::printf("TEST_OK %d checks\n", g_checks);
