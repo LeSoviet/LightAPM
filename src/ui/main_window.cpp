@@ -31,6 +31,24 @@ const wchar_t* overlay_anchor_name(int anchor)
     }
 }
 
+LONG outer_width(int dpi)
+{
+    RECT rect{ 0, 0, MulDiv(MainWindow::kLogicalWidth, dpi, 96),
+               MulDiv(MainWindow::kLogicalHeight, dpi, 96) };
+    AdjustWindowRectExForDpi(&rect, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+                             FALSE, 0, static_cast<UINT>(dpi));
+    return rect.right - rect.left;
+}
+
+LONG outer_height(int dpi)
+{
+    RECT rect{ 0, 0, MulDiv(MainWindow::kLogicalWidth, dpi, 96),
+               MulDiv(MainWindow::kLogicalHeight, dpi, 96) };
+    AdjustWindowRectExForDpi(&rect, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+                             FALSE, 0, static_cast<UINT>(dpi));
+    return rect.bottom - rect.top;
+}
+
 } // namespace
 
 bool MainWindow::DrawState::operator==(const DrawState& other) const
@@ -848,15 +866,16 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wparam, LPARAM lparam)
 
     switch (msg) {
     case WM_GETMINMAXINFO: {
-        if (hwnd_) {
-            RECT rect{};
-            GetWindowRect(hwnd_, &rect);
-            auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
-            info->ptMinTrackSize.x = rect.right - rect.left;
-            info->ptMinTrackSize.y = rect.bottom - rect.top;
-            info->ptMaxTrackSize.x = rect.right - rect.left;
-            info->ptMaxTrackSize.y = rect.bottom - rect.top;
-        }
+        /* Lock the window to its designed outer size. Never use the current
+           rect here: while iconic it is a tiny placeholder and would shrink
+           the window permanently on restore. */
+        auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
+        const LONG width = outer_width(dpi_);
+        const LONG height = outer_height(dpi_);
+        info->ptMinTrackSize.x = width;
+        info->ptMinTrackSize.y = height;
+        info->ptMaxTrackSize.x = width;
+        info->ptMaxTrackSize.y = height;
         return 0;
     }
 
