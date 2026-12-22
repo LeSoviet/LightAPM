@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: Build and test
+        shell: cmd
+        run: |
+          set "PATH=C:\msys64\ucrt64\bin;%PATH%"
+          scripts\build.bat
+      - name: Package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $header = Get-Content src\app_version.h -Raw
+          if ($header -notmatch 'LIGHTAPM_VERSION_ANSI\s+"([^"]+)"') {
+              throw 'Could not read LIGHTAPM_VERSION_ANSI from app_version.h'
+          }
+          $version = $Matches[1]
+          $tag = "${{ github.ref_name }}"
+          if ($tag -ne "v$version") {
+              throw "Tag $tag does not match app_version.h v$version"
+          }
+          $stage = Join-Path $env:RUNNER_TEMP "LightAPM-release-$version"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          foreach ($dir in @('scripts', 'resources', 'docs\screenshots', 'src')) {
+              New-Item -ItemType Directory -Force -Path (Join-Path $stage $dir) | Out-Null
+          }
+          Copy-Item build\LightAPM.exe $stage
+          Copy-Item scripts\* (Join-Path $stage 'scripts')
+          Copy-Item resources\* (Join-Path $stage 'resources') -Recurse
+          Copy-Item docs\screenshots\* (Join-Path $stage 'docs\screenshots')
+          Copy-Item src\* (Join-Path $stage 'src') -Recurse
+          Copy-Item README.md, LICENSE $stage
+          $zip = "LightAPM-v$version-win64.zip"
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip
+          function Get-Sha256([string]$path) {
+              $sha = [System.Security.Cryptography.SHA256]::Create()
+              try {
+                  return ([BitConverter]::ToString($sha.ComputeHash([System.IO.File]::ReadAllBytes($path))) -replace '-', '').ToLowerInvariant()
+              } finally {
+                  $sha.Dispose()
+              }
+          }
+          "$(Get-Sha256 $zip)  $zip" | Set-Content "$zip.sha256" -Encoding ASCII
+          "zip=$(Get-Sha256 $zip)"
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: LightAPM-v*-win64.zip
+      - name: Create GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "${{ github.ref_name }}"
+          $zip = Get-ChildItem 'LightAPM-v*-win64.zip' | Select-Object -First 1 -ExpandProperty Name
+          gh release create $tag $zip "$zip.sha256" --repo "${{ github.repository }}" --title "LightAPM $tag" --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }

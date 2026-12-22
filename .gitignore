@@ -1,7 +1,10 @@
 build/
+dist/
 *.res
 *.o
 *.obj
 *.pdb
 *.ilk
 *.exe
+*.zip
+*.sha256
