@@ -78,6 +78,7 @@ private:
         bool dark = false;
         COLORREF accent = 0;
         size_t history_size = 0;
+        int history_best_peak = 0;
         int64_t history_newest_start = -1;
         int64_t history_newest_duration = -1;
 
