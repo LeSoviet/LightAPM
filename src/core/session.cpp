@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
+#include <map>
 
 namespace {
 
@@ -117,28 +119,90 @@ std::string app_display_text(const std::string& app)
     return clean.substr(0, utf8_prefix_bytes(clean, keep)) + "...";
 }
 
-HistorySummary history_summarize(const std::vector<SessionRecord>& history)
+RecordsSummary records_summarize(const std::vector<SessionRecord>& history, int64_t now_unix,
+                                 size_t max_top_apps)
 {
-    HistorySummary summary;
+    RecordsSummary summary;
     summary.session_count = history.size();
-    for (size_t i = 0; i < history.size(); ++i) {
-        if (summary.best_index < 0 || history[i].peak_apm >= summary.best_peak_apm) {
-            summary.best_peak_apm = history[i].peak_apm;
-            summary.best_index = static_cast<ptrdiff_t>(i);
+    if (history.empty())
+        return summary;
+    summary.has_sessions = true;
+
+    std::tm now_local{};
+    const time_t now_time = static_cast<time_t>(now_unix);
+    if (const std::tm* local = std::localtime(&now_time))
+        now_local = *local;
+    std::tm today_noon = now_local;
+    today_noon.tm_hour = 12;
+    today_noon.tm_min = 0;
+    today_noon.tm_sec = 0;
+    const time_t today_noon_time = std::mktime(&today_noon);
+
+    for (int i = 0; i < kRecordsActivityDays; ++i) {
+        std::tm day = now_local;
+        day.tm_mday -= (kRecordsActivityDays - 1 - i);
+        day.tm_hour = 12;
+        day.tm_min = 0;
+        day.tm_sec = 0;
+        if (std::mktime(&day) != static_cast<time_t>(-1))
+            summary.daily_weekdays[static_cast<size_t>(i)] = day.tm_wday;
+    }
+
+    std::map<std::string, AppRecord> grouped;
+    for (const SessionRecord& record : history) {
+        const int64_t actions = std::max<int64_t>(0, record.keys) +
+                                std::max<int64_t>(0, record.clicks);
+        summary.total_actions += actions;
+        summary.total_duration_ms += std::max<int64_t>(0, record.duration_ms);
+
+        if (record.peak_apm >= summary.best_peak_apm) {
+            summary.best_peak_apm = record.peak_apm;
+            summary.best_peak_app = sanitize_app_name(record.app);
+            summary.best_peak_start_unix = record.start_unix;
+        }
+        summary.best_average_apm = std::max(summary.best_average_apm, record.average_apm);
+        summary.best_10s_apm = std::max(summary.best_10s_apm, record.peak_10s_apm);
+        summary.best_60s_apm = std::max(summary.best_60s_apm, record.peak_60s_apm);
+
+        const std::string app = sanitize_app_name(record.app);
+        AppRecord& entry = grouped[app];
+        entry.app = app;
+        ++entry.sessions;
+        entry.actions += actions;
+        entry.best_peak_apm = std::max(entry.best_peak_apm, record.peak_apm);
+        entry.best_average_apm = std::max(entry.best_average_apm, record.average_apm);
+
+        if (record.start_unix > 0) {
+            std::tm record_local{};
+            const time_t record_time = static_cast<time_t>(record.start_unix);
+            if (const std::tm* local = std::localtime(&record_time))
+                record_local = *local;
+            record_local.tm_hour = 12;
+            record_local.tm_min = 0;
+            record_local.tm_sec = 0;
+            const time_t record_noon = std::mktime(&record_local);
+            const long long days = std::llround(
+                static_cast<double>(today_noon_time - record_noon) / 86400.0);
+            if (days >= 0 && days < kRecordsActivityDays) {
+                const size_t index = static_cast<size_t>(kRecordsActivityDays - 1 - days);
+                summary.daily_actions[index] += actions;
+                summary.week_actions += actions;
+            }
         }
     }
+
+    summary.top_apps.reserve(grouped.size());
+    for (const auto& item : grouped)
+        summary.top_apps.push_back(item.second);
+    std::sort(summary.top_apps.begin(), summary.top_apps.end(),
+              [](const AppRecord& a, const AppRecord& b) {
+                  if (a.best_peak_apm != b.best_peak_apm)
+                      return a.best_peak_apm > b.best_peak_apm;
+                  if (a.actions != b.actions)
+                      return a.actions > b.actions;
+                  return a.app < b.app;
+              });
+    if (summary.top_apps.size() > max_top_apps)
+        summary.top_apps.resize(max_top_apps);
     return summary;
-}
-
-bool history_record_is_best(const SessionRecord& record, const HistorySummary& summary)
-{
-    return summary.session_count > 0 && summary.best_peak_apm > 0 &&
-           record.peak_apm == summary.best_peak_apm;
-}
-
-std::wstring format_history_summary(const HistorySummary& summary)
-{
-    return L"Best " + std::to_wstring(summary.best_peak_apm) + L" \u00B7 " +
-           std::to_wstring(summary.session_count) +
-           (summary.session_count == 1 ? L" session" : L" sessions");
 }

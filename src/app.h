@@ -61,6 +61,7 @@ public:
     const std::deque<int>& samples() const { return engine_.samples(); }
     const std::vector<SessionRecord>& history() const { return history_; }
     bool paused() const { return paused_; }
+    bool session_active() const { return session_active_; }
     bool overlay_visible() const { return settings_.overlay_visible; }
     bool fps_available() const { return fps_available_; }
     int fps() const { return fps_; }
@@ -90,7 +91,7 @@ private:
     void refresh_ui();
     void update_fps();
     bool confirm_relaunch_as_admin();
-    void archive_current();
+    void archive_current(bool force_save = false);
     void clear_session_state();
     void note_app_actions(const std::string& app, int actions);
     void update_tooltip(bool force);

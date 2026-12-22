@@ -223,7 +223,7 @@ bool history_line_parse(const std::string& line, SessionRecord& out)
         parts.push_back(line.substr(start, comma - start));
         start = comma + 1;
     }
-    if (parts.size() != 6 && parts.size() != 7)
+    if (parts.size() < 6 || parts.size() > 9)
         return false;
 
     int64_t values[6] = {};
@@ -231,9 +231,17 @@ bool history_line_parse(const std::string& line, SessionRecord& out)
         if (!parse_int64(parts[i], values[i]))
             return false;
     }
+    int64_t sustained10 = 0;
+    int64_t sustained60 = 0;
+    if (parts.size() >= 8 && !parse_int64(parts[7], sustained10))
+        return false;
+    if (parts.size() >= 9 && !parse_int64(parts[8], sustained60))
+        return false;
+
+    const int64_t max_int = std::numeric_limits<int>::max();
     if (values[0] < 0 || values[1] < 0 || values[2] < 0 || values[3] < 0 ||
-        values[4] < 0 || values[4] > std::numeric_limits<int>::max() ||
-        values[5] < 0 || values[5] > std::numeric_limits<int>::max())
+        values[4] < 0 || values[4] > max_int || values[5] < 0 || values[5] > max_int ||
+        sustained10 < 0 || sustained10 > max_int || sustained60 < 0 || sustained60 > max_int)
         return false;
 
     out.start_unix = values[0];
@@ -242,7 +250,9 @@ bool history_line_parse(const std::string& line, SessionRecord& out)
     out.clicks = values[3];
     out.peak_apm = static_cast<int>(values[4]);
     out.average_apm = static_cast<int>(values[5]);
-    out.app = parts.size() == 7 ? sanitize_app_name(parts[6]) : std::string();
+    out.app = parts.size() >= 7 ? sanitize_app_name(parts[6]) : std::string();
+    out.peak_10s_apm = static_cast<int>(sustained10);
+    out.peak_60s_apm = static_cast<int>(sustained60);
     return true;
 }
 
@@ -254,7 +264,9 @@ std::string history_line_format(const SessionRecord& record)
            std::to_string(record.clicks) + "," +
            std::to_string(record.peak_apm) + "," +
            std::to_string(record.average_apm) + "," +
-           sanitize_app_name(record.app);
+           sanitize_app_name(record.app) + "," +
+           std::to_string(record.peak_10s_apm) + "," +
+           std::to_string(record.peak_60s_apm);
 }
 
 std::vector<SessionRecord> history_from_text(const std::string& text)

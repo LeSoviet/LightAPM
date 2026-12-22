@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <tuple>
 #include <vector>
 
@@ -13,6 +14,7 @@
 #include "gfx.h"
 #include "session.h"
 #include "theme.h"
+#include "util.h"
 
 namespace {
 
@@ -92,18 +94,19 @@ LONG outer_height(int dpi)
 bool MainWindow::DrawState::operator==(const DrawState& other) const
 {
     return std::tie(apm, keys_window, clicks_window, peak, average, total_keys, total_clicks,
-                    elapsed_s, sample_count, sample_front, sample_back, paused, overlay_visible,
-                    click_through, breakdown, show_fps, startup, count_keyboard, count_mouse,
-                    ignore_injected, opacity, scale, anchor, dark, accent, history_size,
-                    history_best_peak, history_newest_start, history_newest_duration) ==
+                    elapsed_s, sample_count, sample_front, sample_back, paused, session_active,
+                    overlay_visible, click_through, breakdown, show_fps, startup, count_keyboard,
+                    count_mouse, ignore_injected, opacity, scale, anchor, dark, accent,
+                    history_size, history_best_peak, history_newest_start,
+                    history_newest_duration, today_key) ==
            std::tie(other.apm, other.keys_window, other.clicks_window, other.peak, other.average,
                     other.total_keys, other.total_clicks, other.elapsed_s, other.sample_count,
-                    other.sample_front, other.sample_back, other.paused, other.overlay_visible,
-                    other.click_through, other.breakdown, other.show_fps, other.startup,
-                    other.count_keyboard, other.count_mouse, other.ignore_injected, other.opacity,
-                    other.scale, other.anchor, other.dark, other.accent, other.history_size,
-                    other.history_best_peak, other.history_newest_start,
-                    other.history_newest_duration);
+                    other.sample_front, other.sample_back, other.paused, other.session_active,
+                    other.overlay_visible, other.click_through, other.breakdown, other.show_fps,
+                    other.startup, other.count_keyboard, other.count_mouse, other.ignore_injected,
+                    other.opacity, other.scale, other.anchor, other.dark, other.accent,
+                    other.history_size, other.history_best_peak, other.history_newest_start,
+                    other.history_newest_duration, other.today_key);
 }
 
 void MainWindow::create(App* app, HINSTANCE instance)
@@ -166,6 +169,7 @@ void MainWindow::destroy()
 void MainWindow::destroy_fonts()
 {
     font_big_ = UiFont{};
+    font_record_ = UiFont{};
     font_section_ = UiFont{};
     font_body_ = UiFont{};
     font_small_ = UiFont{};
@@ -180,6 +184,7 @@ void MainWindow::recreate_fonts()
     const wchar_t* display = L"Segoe UI Variable Display";
     const wchar_t* body = L"Segoe UI Variable Text";
     font_big_ = make_ui_font(50, 600, display, dpi_);
+    font_record_ = make_ui_font(34, 600, display, dpi_);
     font_section_ = make_ui_font(13, 600, body, dpi_);
     font_body_ = make_ui_font(12, 400, body, dpi_);
     font_small_ = make_ui_font(11, 400, body, dpi_);
@@ -193,12 +198,16 @@ void MainWindow::show()
 {
     if (!hwnd_)
         return;
-    if (IsIconic(hwnd_))
+    const bool iconic = IsIconic(hwnd_) != FALSE;
+    /* Invalidate before showing and paint synchronously so the first visible
+       frame is already complete instead of flashing an empty client area. */
+    invalidate_all();
+    if (iconic)
         ShowWindow(hwnd_, SW_RESTORE);
     else
         ShowWindow(hwnd_, SW_SHOW);
+    UpdateWindow(hwnd_);
     SetForegroundWindow(hwnd_);
-    invalidate_all();
 }
 
 void MainWindow::hide()
@@ -248,9 +257,9 @@ void MainWindow::layout()
     rc_overlay_ = { rc_anchor_.right + button_gap, s(360), rc_anchor_.right + button_gap + button_width, s(392) };
 
     rc_options_ = { x0, s(400), x0 + s(332), s(664) };
-    rc_history_ = { rc_options_.right + s(10), s(400), x1, s(664) };
-    rc_clear_ = { rc_history_.right - s(14) - s(44), rc_history_.top + s(11),
-                  rc_history_.right - s(14), rc_history_.top + s(33) };
+    rc_records_ = { rc_options_.right + s(10), s(400), x1, s(664) };
+    rc_clear_ = { rc_records_.right - s(14) - s(44), rc_records_.top + s(11),
+                  rc_records_.right - s(14), rc_records_.top + s(33) };
 
     const int inner_x = rc_options_.left + s(14);
     const int inner_width = rc_options_.right - s(14) - inner_x;
@@ -296,6 +305,7 @@ MainWindow::DrawState MainWindow::current_draw_state() const
     state.sample_front = samples.empty() ? 0 : samples.front();
     state.sample_back = samples.empty() ? 0 : samples.back();
     state.paused = app_->paused();
+    state.session_active = app_->session_active();
     state.overlay_visible = settings.overlay_visible;
     state.click_through = settings.overlay_click_through;
     state.breakdown = settings.overlay_show_breakdown;
@@ -310,10 +320,15 @@ MainWindow::DrawState MainWindow::current_draw_state() const
     state.dark = app_->theme().dark;
     state.accent = app_->theme().accent;
     state.history_size = history.size();
-    state.history_best_peak = history_summarize(history).best_peak_apm;
+    state.history_best_peak = records_summarize(history, unix_now_s(), 0).best_peak_apm;
     if (!history.empty()) {
         state.history_newest_start = history.back().start_unix;
         state.history_newest_duration = history.back().duration_ms;
+    }
+    const time_t now_time = std::time(nullptr);
+    if (const std::tm* local = std::localtime(&now_time)) {
+        state.today_key = (local->tm_year + 1900) * 10000 + (local->tm_mon + 1) * 100 +
+                          local->tm_mday;
     }
     return state;
 }
@@ -506,12 +521,17 @@ void MainWindow::paint(HDC target, int width, int height)
 
     // Controls.
     auto draw_button = [&](const RECT& rect, const std::wstring& label, int id, bool primary) {
-        const bool hover = hover_id_ == id;
-        const bool down = pressed_id_ == id;
+        const bool enabled = interactive_id(id);
+        const bool hover = enabled && hover_id_ == id;
+        const bool down = enabled && pressed_id_ == id;
         COLORREF fill;
         COLORREF edge;
         COLORREF text_color;
-        if (primary) {
+        if (!enabled) {
+            fill = blend_color(theme.card, theme.border, 0.35);
+            edge = blend_color(theme.card, theme.border, 0.7);
+            text_color = blend_color(theme.card, theme.text2, 0.55);
+        } else if (primary) {
             fill = down ? blend_color(theme.accent, RGB(0, 0, 0), 0.18)
                         : (hover ? blend_color(theme.accent, RGB(255, 255, 255), 0.14)
                                  : theme.accent);
@@ -525,7 +545,7 @@ void MainWindow::paint(HDC target, int width, int height)
         canvas.boxed(rect.left, rect.top, rect.right, rect.bottom, s(8), fill, edge);
         canvas.text(font_button_, label, rect, DT_CENTER, text_color);
     };
-    draw_button(rc_reset_, L"Reset session", ID_RESET, true);
+    draw_button(rc_reset_, L"End session", ID_RESET, true);
     draw_button(rc_pause_, paused ? L"Resume" : L"Pause", ID_PAUSE, false);
     draw_button(rc_anchor_,
                 std::wstring(L"Anchor: ") + overlay_anchor_name(settings.overlay_anchor),
@@ -614,89 +634,126 @@ void MainWindow::paint(HDC target, int width, int height)
                     settings.overlay_scale, kOverlayScaleMin, kOverlayScaleMax);
     }
 
-    // History card.
-    canvas.boxed(rc_history_.left, rc_history_.top, rc_history_.right, rc_history_.bottom, s(12),
+    // Records card.
+    canvas.boxed(rc_records_.left, rc_records_.top, rc_records_.right, rc_records_.bottom, s(12),
                  theme.card, theme.border);
     {
-        RECT title{ rc_history_.left + s(14), rc_history_.top + s(12),
-                    rc_clear_.left - s(4), rc_history_.top + s(32) };
-        canvas.text(font_section_, L"History", title, DT_LEFT, theme.text);
+        const int left = rc_records_.left + s(14);
+        const int right = rc_records_.right - s(14);
+        const int top = rc_records_.top;
+        const int width = right - left;
 
-        const bool has_history = !history.empty();
-        if (has_history) {
-            canvas.text(font_small_bold_, L"Clear", rc_clear_, DT_RIGHT,
-                        hover_id_ == ID_CLEAR ? theme.accent : theme.text2);
+        RECT title{ left, top + s(12), rc_clear_.left - s(4), top + s(32) };
+        canvas.text(font_section_, L"Records", title, DT_LEFT, theme.text);
+
+        const bool has_records = !history.empty();
+        canvas.text(font_small_bold_, L"Clear", rc_clear_, DT_RIGHT,
+                    has_records ? (hover_id_ == ID_CLEAR ? theme.accent : theme.text2)
+                                : blend_color(theme.card, theme.text2, 0.4));
+
+        if (!has_records) {
+            RECT empty_title{ left, top + s(96), right, top + s(116) };
+            RECT empty_hint{ left, top + s(120), right, top + s(136) };
+            canvas.text(font_body_, L"No records yet", empty_title, DT_CENTER, theme.text2);
+            canvas.text(font_small_, L"Saved after 5 min idle", empty_hint,
+                        DT_CENTER, blend_color(theme.card, theme.text2, 0.7));
         } else {
-            canvas.text(font_small_bold_, L"Clear", rc_clear_, DT_RIGHT,
-                        blend_color(theme.card, theme.text2, 0.4));
-        }
+            const RecordsSummary records = records_summarize(history, unix_now_s(), 2);
 
-        const HistorySummary summary = history_summarize(history);
-        RECT summary_rect{ rc_history_.left + s(14), rc_history_.top + s(36),
-                           rc_history_.right - s(14), rc_history_.top + s(52) };
-        canvas.text(font_small_bold_, format_history_summary(summary), summary_rect,
-                    DT_LEFT, theme.text2);
+            // Best peak with the app and date that set it.
+            const std::wstring peak_text = std::to_wstring(records.best_peak_apm);
+            const int peak_width = std::min(
+                width, static_cast<int>(canvas.text_size(font_record_, peak_text).cx) + s(4));
+            RECT peak_value{ left, top + s(36), left + peak_width, top + s(80) };
+            canvas.text(font_record_, peak_text, peak_value, DT_LEFT, theme.accent);
+            const int app_left = peak_value.right + s(8);
+            const int app_width = std::max(0, right - app_left);
+            RECT peak_app_rect{ app_left, top + s(42), right, top + s(58) };
+            RECT peak_date{ app_left, top + s(62), right, top + s(78) };
+            canvas.text(font_small_bold_,
+                        fit_text_to_width(canvas, font_small_bold_,
+                                          widen_utf8(app_display_text(records.best_peak_app)),
+                                          app_width),
+                        peak_app_rect, DT_LEFT, theme.text);
+            canvas.text(font_small_, format_local_datetime(records.best_peak_start_unix),
+                        peak_date, DT_LEFT, theme.text2);
 
-        const int row_start = rc_history_.top + s(60);
-        const int row_height = s(62);
-        if (!has_history) {
-            RECT empty_rect{ rc_history_.left + s(14), row_start,
-                             rc_history_.right - s(14), rc_history_.bottom - s(16) };
-            canvas.text(font_body_, L"No sessions yet", empty_rect, DT_CENTER, theme.text2);
-        } else {
-            int row_y = row_start;
-            int shown = 0;
-            for (auto it = history.rbegin(); it != history.rend() && shown < 3; ++it, ++shown) {
-                const SessionRecord& record = *it;
-                const bool is_best = history_record_is_best(record, summary);
-                const int line1_top = row_y + s(5);
-                RECT line1{ rc_history_.left + s(14), line1_top,
-                            rc_history_.right - s(14), line1_top + s(16) };
-                RECT line2{ rc_history_.left + s(14), line1_top + s(18),
-                            rc_history_.right - s(14), line1_top + s(34) };
-                RECT line3{ rc_history_.left + s(14), line1_top + s(36),
-                            rc_history_.right - s(14), line1_top + s(52) };
+            // Single secondary line keeps sustained metrics without extra labels.
+            std::wstring metrics = L"Avg " + std::to_wstring(records.best_average_apm) +
+                L"  \u00B7  10s " +
+                (records.best_10s_apm > 0 ? std::to_wstring(records.best_10s_apm) : L"--") +
+                L"  \u00B7  60s " +
+                (records.best_60s_apm > 0 ? std::to_wstring(records.best_60s_apm) : L"--");
+            RECT metrics_rect{ left, top + s(86), right, top + s(102) };
+            canvas.text(font_small_, metrics, metrics_rect, DT_LEFT, theme.text2);
 
-                const std::wstring date_text = format_local_datetime(record.start_unix);
-                const int date_width = std::min(
-                    static_cast<int>(line1.right - line1.left),
-                    static_cast<int>(canvas.text_size(font_small_, date_text).cx));
-                RECT date_rect{ line1.right - date_width, line1.top, line1.right, line1.bottom };
-                RECT app_rect{ line1.left, line1.top,
-                               std::max(line1.left, date_rect.left - s(8)), line1.bottom };
+            canvas.fill_rect(left, top + s(112), right, top + s(113),
+                             blend_color(theme.card, theme.border, 0.7));
+
+            // Top apps: just names and their peak.
+            for (size_t i = 0; i < records.top_apps.size() && i < 2; ++i) {
+                const AppRecord& app_record = records.top_apps[i];
+                const int row_top = top + s(120) + static_cast<int>(i) * s(20);
+                RECT value_rect{ right - s(44), row_top, right, row_top + s(16) };
+                RECT app_rect{ left, row_top, value_rect.left - s(6), row_top + s(16) };
                 const std::wstring app = fit_text_to_width(
-                    canvas, font_small_bold_, widen_utf8(app_display_text(record.app)),
+                    canvas, font_small_bold_, widen_utf8(app_display_text(app_record.app)),
                     static_cast<int>(app_rect.right - app_rect.left));
-                const std::wstring peak_avg = L"Peak " + std::to_wstring(record.peak_apm) +
-                                              L" \u00B7 Avg " +
-                                              std::to_wstring(record.average_apm);
-                const std::wstring actions =
-                    format_with_commas(record.keys + record.clicks) + L" actions";
+                canvas.text(font_small_bold_, app, app_rect, DT_LEFT, theme.text);
+                canvas.text(font_small_bold_, std::to_wstring(app_record.best_peak_apm),
+                            value_rect, DT_RIGHT, theme.text2);
+            }
 
-                canvas.text(font_small_bold_, app, app_rect, DT_LEFT,
-                            is_best ? theme.accent : theme.text);
-                canvas.text(font_small_, date_text, date_rect, DT_RIGHT, theme.text2);
-                canvas.text(font_small_, peak_avg, line2, DT_LEFT, theme.text);
-                canvas.text(font_small_, format_duration(record.duration_ms), line2,
-                            DT_RIGHT, theme.text2);
-                canvas.text(font_small_, actions, line3, DT_LEFT, theme.text2);
-                if (is_best) {
-                    canvas.text(font_small_bold_, L"Best", line3, DT_RIGHT, theme.accent);
+            canvas.fill_rect(left, top + s(166), right, top + s(167),
+                             blend_color(theme.card, theme.border, 0.7));
+
+            // Last 7 days activity chart.
+            RECT chart_title{ left, top + s(172), right - s(70), top + s(186) };
+            canvas.text(font_small_, L"Last 7 days", chart_title, DT_LEFT, theme.text2);
+            RECT chart_total{ left + s(100), top + s(172), right, top + s(186) };
+            canvas.text(font_small_, format_with_commas(records.week_actions),
+                        chart_total, DT_RIGHT, theme.text2);
+
+            const int bar_gap = s(6);
+            const int bar_width =
+                (width - bar_gap * (kRecordsActivityDays - 1)) / kRecordsActivityDays;
+            const int chart_top = top + s(190);
+            const int chart_bottom = top + s(238);
+            int64_t max_actions = 0;
+            for (int64_t value : records.daily_actions)
+                max_actions = std::max(max_actions, value);
+            static const wchar_t* const kDayInitials[7] = {
+                L"S", L"M", L"T", L"W", L"T", L"F", L"S"
+            };
+            for (int i = 0; i < kRecordsActivityDays; ++i) {
+                const int x = left + i * (bar_width + bar_gap);
+                const int64_t actions = records.daily_actions[static_cast<size_t>(i)];
+                if (actions > 0 && max_actions > 0) {
+                    const int max_height = chart_bottom - chart_top;
+                    int height = static_cast<int>(std::lround(
+                        static_cast<double>(actions) * max_height /
+                        static_cast<double>(max_actions)));
+                    height = std::clamp(height, s(3), max_height);
+                    const COLORREF color = i == kRecordsActivityDays - 1
+                        ? theme.accent : blend_color(theme.card, theme.accent, 0.45);
+                    canvas.round_fill(x, chart_bottom - height, x + bar_width, chart_bottom,
+                                      s(3), color);
+                } else {
+                    canvas.round_fill(x, chart_bottom - s(2), x + bar_width, chart_bottom,
+                                      s(1), blend_color(theme.card, theme.border, 0.9));
                 }
-                if (shown < 2) {
-                    const int separator_y = row_y + row_height - s(1);
-                    canvas.fill_rect(rc_history_.left + s(14), separator_y,
-                                     rc_history_.right - s(14), separator_y + s(1),
-                                     blend_color(theme.card, theme.border, 0.7));
-                }
-                row_y += row_height;
+                const int weekday = std::clamp(
+                    records.daily_weekdays[static_cast<size_t>(i)], 0, 6);
+                RECT day_rect{ x, top + s(240), x + bar_width, top + s(254) };
+                canvas.text(font_small_, kDayInitials[weekday], day_rect, DT_CENTER,
+                            i == kRecordsActivityDays - 1 ? theme.text : theme.text2);
             }
         }
     }
 
     RECT footer{ s(12), s(672), s(kLogicalWidth) - s(12), s(692) };
     canvas.text(font_small_,
-                L"Hotkeys: Ctrl+Shift+O overlay  \u00B7  +R reset  \u00B7  +P pause  \u00B7  +C click-through",
+                L"Hotkeys: Ctrl+Shift+O overlay  \u00B7  +R end session  \u00B7  +P pause  \u00B7  +C click-through",
                 footer, DT_CENTER, theme.text2);
 
     canvas.end(0, 0);
@@ -711,6 +768,8 @@ bool MainWindow::interactive_id(int id) const
 {
     if (id == ID_NONE)
         return false;
+    if (id == ID_RESET)
+        return app_ && app_->session_active();
     if (id == ID_CLEAR)
         return app_ && !app_->history().empty();
     return true;
@@ -718,7 +777,7 @@ bool MainWindow::interactive_id(int id) const
 
 int MainWindow::hit_test(POINT pt) const
 {
-    if (point_in(rc_reset_, pt))
+    if (point_in(rc_reset_, pt) && interactive_id(ID_RESET))
         return ID_RESET;
     if (point_in(rc_pause_, pt))
         return ID_PAUSE;
@@ -726,7 +785,7 @@ int MainWindow::hit_test(POINT pt) const
         return ID_ANCHOR;
     if (point_in(rc_overlay_, pt))
         return ID_OVERLAY;
-    if (point_in(rc_clear_, pt) && app_ && !app_->history().empty())
+    if (point_in(rc_clear_, pt) && interactive_id(ID_CLEAR))
         return ID_CLEAR;
     for (int i = 0; i < 7; ++i) {
         if (point_in(rc_check_[i], pt))

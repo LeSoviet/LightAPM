@@ -163,17 +163,10 @@ bool App::init(HINSTANCE instance, bool start_minimized)
     apply_window_theme(main_window_.hwnd(), theme_);
 
     overlay_.create(this, instance_);
-    overlay_.apply_state();
 
-    tray_.add(main_window_.hwnd(), icon_small_ ? icon_small_ : icon_big_, L"LightAPM");
-    update_tooltip(true);
-
-    register_hotkeys();
-    SetTimer(main_window_.hwnd(), kTickTimerId, kTickIntervalMs, nullptr);
-
-    if (!start_minimized_)
-        show_main();
-
+    /* Resolve the optional FPS feature before showing any window, overlay or
+       tray icon: when the saved setting requires the elevated task or a UAC
+       relaunch, this instance quits without flashing a window first. */
     if (settings_.overlay_show_fps) {
         if (fps_monitor_start()) {
             if (!fps_task_matches_current_exe())
@@ -202,6 +195,16 @@ bool App::init(HINSTANCE instance, bool start_minimized)
             save_settings_now();
         }
     }
+
+    overlay_.apply_state();
+    tray_.add(main_window_.hwnd(), icon_small_ ? icon_small_ : icon_big_, L"LightAPM");
+    update_tooltip(true);
+
+    register_hotkeys();
+    SetTimer(main_window_.hwnd(), kTickTimerId, kTickIntervalMs, nullptr);
+
+    if (!start_minimized_)
+        show_main();
     return true;
 }
 
@@ -305,7 +308,7 @@ bool App::startup_enabled_live() const
     return startup_is_enabled();
 }
 
-void App::archive_current()
+void App::archive_current(bool force_save)
 {
     if (!session_active_)
         return;
@@ -313,8 +316,15 @@ void App::archive_current()
     const ApmStats stats = engine_.stats();
     const int64_t duration_ms =
         session_archived_duration_ms(first_action_session_ms_, last_action_session_ms_);
-    if (!session_is_relevant(stats.total_keys, stats.total_clicks, duration_ms))
+    if (force_save) {
+        /* Manual End session is an explicit user action: keep any session
+           that has at least one counted action, even when it is below the
+           automatic relevance thresholds. */
+        if (stats.total_keys + stats.total_clicks <= 0)
+            return;
+    } else if (!session_is_relevant(stats.total_keys, stats.total_clicks, duration_ms)) {
         return;
+    }
 
     SessionRecord record;
     record.start_unix = session_start_unix_;
@@ -322,6 +332,8 @@ void App::archive_current()
     record.keys = stats.total_keys;
     record.clicks = stats.total_clicks;
     record.peak_apm = stats.peak_apm;
+    record.peak_10s_apm = stats.peak_10s_apm;
+    record.peak_60s_apm = stats.peak_60s_apm;
     record.average_apm =
         session_archived_average_apm(stats.total_keys, stats.total_clicks, duration_ms);
     record.app = dominant_app_;
@@ -459,7 +471,7 @@ void App::on_timer()
 void App::reset_session()
 {
     tick();
-    archive_current();
+    archive_current(true);
     clear_session_state();
     last_tick_wall_ms_ = wall_now_ms();
     refresh_ui();
@@ -822,7 +834,7 @@ void App::show_tray_menu()
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (paused_ ? MF_CHECKED : 0),
                 CMD_TOGGLE_PAUSE, L"Pause counting");
-    AppendMenuW(menu, MF_STRING, CMD_RESET, L"Reset session");
+    AppendMenuW(menu, MF_STRING, CMD_RESET, L"End session");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (startup_is_enabled() ? MF_CHECKED : 0),
                 CMD_TOGGLE_STARTUP, L"Start with Windows");

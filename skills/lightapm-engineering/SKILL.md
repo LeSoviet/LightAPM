@@ -23,16 +23,18 @@ description: Work on LightAPM's APM engine, global input hook, Win32 main window
 - On `record(kind, t)`: decay existing weights to `t`, prune events at `t <= t - window_ms`, add weight 1.0, enforce `max_events` (drop oldest and subtract its decayed weight), update peak.
 - On `advance(t)`: decay to `t`, prune, update peak, push 1 Hz samples capped at 300 (5 min); large time jumps fill at most `max_samples`.
 - Window counts (`keys_in_window`, `clicks_in_window`) are raw 60 s counts; totals are cumulative; average = `total * 60000 / elapsed_ms`.
+- Sustained peaks (`peak_10s_apm`, `peak_60s_apm`) use raw action counts in trailing 10 s and 60 s windows (`count * 60000 / window`), updated in `updatePeak()` on record and advance; reset clears them.
 - `dropFront()` must subtract that event's decayed weight (`exp(-(now - t)/tau)`) from the matching weight so artificial test windows stay consistent.
 - Keep timestamps monotonic (clamp backwards times to `clock_ms_`).
 
 ### Session lifecycle and history (`src\core\session.*`, `src\app.cpp`)
 
 - Session timing starts with the first counted action. Before that, `session_active_` is false and the engine/session clock stays at 0. Idle sessions never advance.
-- Auto-end an active session after `kSessionIdleTimeoutMs` (300000 ms) without actions; manual Reset ends the current session immediately. Both archive only when relevant (`session_is_relevant`: >= 10 keys+clicks and >= 10000 ms) and return to idle. Quit and session end use the same relevance check via `archive_current()`.
+- Auto-end an active session after `kSessionIdleTimeoutMs` (300000 ms) without actions; manual `End session` (button, tray item, `Ctrl+Shift+R`) ends the current session immediately. Automatic endings (idle timeout, quit, sign-out) archive only when relevant (`session_is_relevant`: >= 10 keys+clicks and >= 10000 ms); manual End session calls `archive_current(true)` and archives any session with at least one counted action so an explicit end is always visible in Records. All endings return to idle; a new session starts on the next action. The button is disabled while idle (`interactive_id(ID_RESET)` checks `App::session_active()`) so users see it is only meaningful during an active session. Never label it `Reset session`.
 - Archived duration is first-to-last action with a 1 s floor (`session_archived_duration_ms`); archived average APM comes from `session_archived_average_apm` using that duration, never the live engine elapsed.
 - Pause freezes session time and discards queued input; it also prevents auto-end while paused.
-- Foreground process exe basename is sampled on ticks with counted actions (`foreground_app_name`), ignoring LightAPM itself and empty on access denied; the dominant app (ties go to the latest) is stored in `SessionRecord.app`.
+- Foreground process exe basename is sampled on ticks with counted actions (`foreground_app_name`), ignoring LightAPM itself and empty on access denied; the dominant app (ties go to the latest) is stored in `SessionRecord.app`; archived sessions also store `peak_10s_apm` and `peak_60s_apm`.
+- `records_summarize(history, now_unix, max_top_apps)` aggregates every archived session into best peak (app/date), best average, best 10 s/60 s, total actions/duration, top apps (grouped by sanitized app/fallback `Session`, sorted by peak then actions) and 7 local-day activity buckets ending today; old rows without sustained fields contribute 0 (UI shows `--`).
 
 ### Input hook (`src\platform\input_hook.*`, `src\core\input_filter.*`)
 
@@ -44,10 +46,10 @@ description: Work on LightAPM's APM engine, global input hook, Win32 main window
 
 ### UI (`src\ui\main_window.*`, `overlay.*`)
 
-- Main window: fixed 600x708 logical, custom painted through `Canvas` + DirectWrite. All coordinates logical via `s()`, DPI aware (`WM_DPICHANGED`).
+- Main window: fixed 600x708 logical, custom painted through `Canvas` + DirectWrite. All coordinates logical via `s()`, DPI aware (`WM_DPICHANGED`). `MainWindow::show` invalidates before `ShowWindow` and calls `UpdateWindow` so the first frame paints synchronously without flashing. `App::init` resolves the FPS elevated-task handoff before showing any window/overlay/tray so takeover launches do not flash a window.
 - Header: no title text; PAUSED pill only when paused. No theme switch, no LIVE pill. Theme always follows Windows (`theme.*`).
-- Layout: hero 48..140 (big APM 50 px), graph 148..286 with plot left +44 for tick labels, stats 294..352, buttons 360..392, options/history 400..664, footer 672..692 with a 16 px bottom margin in the 708 height. Options checkboxes are 20 px rows on a 26 px pitch; opacity/scale tracks are 6 px tall at 584..590 and 636..642; the history title/summary sit at 412..432 and 436..452.
-- History card: title `History` + Clear, summary `Best <peak> · <n> sessions` (`format_history_summary`), up to 3 rows of 62 logical px starting at 460 with app name/fallback `Session` (`app_display_text`, ellipsized to fit the measured app column), full local date/time, peak/average, duration, action count, and an accent `Best` marker for the all-time peak. Keep these within 400..664 without touching the 600x708 height.
+- Layout: hero 48..140 (big APM 50 px), graph 148..286 with plot left +44 for tick labels, stats 294..352, buttons 360..392, options/records 400..664, footer 672..692 with a 16 px bottom margin in the 708 height. Options checkboxes are 20 px rows on a 26 px pitch; opacity/scale tracks are 6 px tall at 584..590 and 636..642.
+- Records card: title `Records` + Clear; large accent best-peak value (34 px `font_record_`) at 436..480 with app and date to its right; one secondary metrics line (`Avg <n> · 10s <n|--> · 60s <n|-->`) at 486..502; divider at 512; Top 2 apps as name + peak only in two 20 px rows from 520; divider at 566; `Last 7 days` label + week total at 572..586; 7 rounded bars 590..638 (min height 3 px, muted 2 px stub when zero, today accent) and weekday initials 640..654. Deliberately low text load: no uppercase stat headers or per-row Peak/Avg captions. Data comes from `records_summarize` across all sessions; there is no scrollable session list. Keep within 400..664 without touching the 600x708 height. `DrawState.today_key` forces a repaint at local midnight.
 - Graph axis: five ticks; default 0/100/200/300/400; adaptive steps `{100, 200, 250, 500, 1000, 2000, 2500, 5000}` so `step * 4 >= max(samples, current APM)`.
 - `Canvas::text` adds `DT_VCENTER | DT_SINGLELINE`; `text_draw` seeds the DirectWrite render target from the canvas DC before drawing and copies back only the glyph box, so overlapping rects never erase earlier text.
 - Overlay: `WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE` (+ `WS_EX_TRANSPARENT` click-through). Left drag, right click shows main, position clamped/saved. Width follows actual digits; no 3-digit reserve. Corner anchors (`overlay_anchor`, 12 px margin) are recomputed on every render; free positions persist as `overlay_x/y` and dragging clears the anchor. Padding 8x4 (x/y), gap 8, line gap 2, radius 14, big font 34 at 100%. The main window is normal z-order and must never be made topmost.
@@ -56,7 +58,7 @@ description: Work on LightAPM's APM engine, global input hook, Win32 main window
 ### Persistence and startup (`src\platform\storage.*`)
 
 - Data dir: `%APPDATA%\LightAPM` (`config.ini`, `history.csv`); atomic write via `.tmp` + `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)`.
-- History CSV: `start_unix,duration_ms,keys,clicks,peak_apm,avg_apm,app`, max 100 entries. `app` is sanitized (basename, bounded, no commas/control chars); legacy 6-field rows parse with an empty app. Never reject old rows or drop the seventh field.
+- History CSV: `start_unix,duration_ms,keys,clicks,peak_apm,avg_apm,app,peak_10s_apm,peak_60s_apm`, max 100 entries. `app` is sanitized (basename, bounded, no commas/control chars); legacy 6-field rows parse with an empty app, 7-field rows with zeroed sustained metrics, 8-field rows with the second sustained metric zeroed. Never reject old rows, drop the seventh field or misparse the app column.
 - Settings INI keys: `count_keyboard`, `count_mouse`, `ignore_injected`, `overlay_visible`, `overlay_click_through`, `overlay_show_breakdown`, `overlay_opacity`, `overlay_scale`, `overlay_anchor` (0 free, 1 top-left, 2 top-right, 3 bottom-left, 4 bottom-right; legacy files without the key keep a saved free position or default to top-right), optional `overlay_x`/`overlay_y` (free positions only). `theme` is intentionally ignored (system theme only).
 - Startup: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\LightAPM = "<exe>" --minimized`, validated against current exe path.
 
@@ -73,7 +75,7 @@ description: Work on LightAPM's APM engine, global input hook, Win32 main window
 - **Delivery (every edit/fix/feature):** after the checks below, leave the freshly built app running for the user via the `LightAPM FPS` scheduled task (`schtasks /End`, rebuild, `schtasks /Run`, confirm process/window visible). Source edits, build output or tests alone are not a deliverable; if the task/elevation cannot be started, report which build/version remains running.
 - `scripts\build.bat` ends with `TEST_OK <n> checks` and `BUILD_OK`.
 - Hold a key: counts once, decays continuously (roughly 37 % left after 6 s).
-- Pause/resume, reset (archives only relevant sessions and returns to idle), 5 min auto-idle end, trivial sessions discarded, history entry with app tag, Clear, hotkeys, tray, `--minimized`, `--quit`, single instance.
+- Pause/resume, End session button (disabled when idle; saves any non-empty session and returns to idle), 5 min auto-idle end (trivial sessions discarded on automatic endings), Records card updated with best peak/avg/10 s/60 s, top apps and 7-day chart, Clear resets records, hotkeys, tray, `--minimized`, `--quit`, single instance.
 - Graph labels 0..400 by default and adapt above 400; hero short, graph tall.
 - Overlay compact for 1/2/3 digits; drag position persists; click-through works.
 - Never leave test data, personal paths, temp files or running helper processes behind.

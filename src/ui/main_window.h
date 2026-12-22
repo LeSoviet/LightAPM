@@ -64,6 +64,7 @@ private:
         int sample_front = 0;
         int sample_back = 0;
         bool paused = false;
+        bool session_active = false;
         bool overlay_visible = false;
         bool click_through = false;
         bool breakdown = false;
@@ -81,6 +82,7 @@ private:
         int history_best_peak = 0;
         int64_t history_newest_start = -1;
         int64_t history_newest_duration = -1;
+        int today_key = 0;
 
         bool operator==(const DrawState& other) const;
     };
@@ -117,6 +119,7 @@ private:
     DrawState last_draw_state_;
 
     UiFont font_big_;
+    UiFont font_record_;
     UiFont font_section_;
     UiFont font_body_;
     UiFont font_small_;
@@ -135,7 +138,7 @@ private:
     RECT rc_anchor_{};
     RECT rc_overlay_{};
     RECT rc_options_{};
-    RECT rc_history_{};
+    RECT rc_records_{};
     RECT rc_clear_{};
     RECT rc_check_[7]{};
     RECT rc_opacity_track_{};

@@ -14,6 +14,8 @@ struct ApmStats {
     int keys_in_window = 0;
     int clicks_in_window = 0;
     int peak_apm = 0;
+    int peak_10s_apm = 0;
+    int peak_60s_apm = 0;
     int average_apm = 0;
     int64_t total_keys = 0;
     int64_t total_clicks = 0;
@@ -34,6 +36,8 @@ public:
     static constexpr size_t kDefaultMaxEvents = 20000;
     static constexpr size_t kDefaultMaxSamples = 300;
     static constexpr double kDefaultTauMs = 6000.0;
+    static constexpr int64_t kSustained10sMs = 10000;
+    static constexpr int64_t kSustained60sMs = 60000;
 
     explicit ApmEngine(int64_t window_ms = kDefaultWindowMs,
                        size_t max_events = kDefaultMaxEvents,
@@ -74,6 +78,8 @@ private:
     int keys_in_window_ = 0;
     int clicks_in_window_ = 0;
     int peak_apm_ = 0;
+    int peak_10s_apm_ = 0;
+    int peak_60s_apm_ = 0;
     int64_t total_keys_ = 0;
     int64_t total_clicks_ = 0;
 };

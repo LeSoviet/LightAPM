@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -29,12 +30,34 @@ std::string sanitize_app_name(const std::string& app);
 // falling back to "Session" when no meaningful app was recorded.
 std::string app_display_text(const std::string& app);
 
-struct HistorySummary {
+constexpr int kRecordsActivityDays = 7;
+
+struct AppRecord {
+    std::string app;
     int best_peak_apm = 0;
-    size_t session_count = 0;
-    ptrdiff_t best_index = -1;
+    int best_average_apm = 0;
+    size_t sessions = 0;
+    int64_t actions = 0;
 };
 
-HistorySummary history_summarize(const std::vector<SessionRecord>& history);
-bool history_record_is_best(const SessionRecord& record, const HistorySummary& summary);
-std::wstring format_history_summary(const HistorySummary& summary);
+struct RecordsSummary {
+    bool has_sessions = false;
+    size_t session_count = 0;
+    int best_peak_apm = 0;
+    std::string best_peak_app;
+    int64_t best_peak_start_unix = 0;
+    int best_average_apm = 0;
+    int best_10s_apm = 0;
+    int best_60s_apm = 0;
+    int64_t total_actions = 0;
+    int64_t total_duration_ms = 0;
+    std::vector<AppRecord> top_apps;
+    std::array<int64_t, kRecordsActivityDays> daily_actions{};
+    std::array<int, kRecordsActivityDays> daily_weekdays{};
+    int64_t week_actions = 0;
+};
+
+// Aggregates every archived session (not just the newest rows) into personal
+// records, top apps and a 7-day local-time activity series ending at now_unix.
+RecordsSummary records_summarize(const std::vector<SessionRecord>& history, int64_t now_unix,
+                                 size_t max_top_apps = 2);

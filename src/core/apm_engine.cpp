@@ -23,6 +23,8 @@ void ApmEngine::reset()
     keys_in_window_ = 0;
     clicks_in_window_ = 0;
     peak_apm_ = 0;
+    peak_10s_apm_ = 0;
+    peak_60s_apm_ = 0;
     total_keys_ = 0;
     total_clicks_ = 0;
 }
@@ -69,6 +71,22 @@ int ApmEngine::currentApm() const
 void ApmEngine::updatePeak()
 {
     peak_apm_ = std::max(peak_apm_, currentApm());
+
+    /* Sustained rates: raw action counts in fixed trailing windows, so a
+       single fast burst cannot inflate the sustained record. */
+    auto sustained = [&](int64_t window) {
+        const int64_t span = std::min<int64_t>(window_ms_, window);
+        if (span <= 0)
+            return 0;
+        const int64_t cutoff = clock_ms_ - span;
+        int count = 0;
+        for (auto it = events_.rbegin(); it != events_.rend() && it->t_ms > cutoff; ++it)
+            ++count;
+        return static_cast<int>(std::llround(
+            static_cast<double>(count) * 60000.0 / static_cast<double>(span)));
+    };
+    peak_10s_apm_ = std::max(peak_10s_apm_, sustained(kSustained10sMs));
+    peak_60s_apm_ = std::max(peak_60s_apm_, sustained(kSustained60sMs));
 }
 
 void ApmEngine::record(ActionKind kind, int64_t t_ms)
@@ -128,6 +146,8 @@ ApmStats ApmEngine::stats() const
     out.keys_in_window = keys_in_window_;
     out.clicks_in_window = clicks_in_window_;
     out.peak_apm = peak_apm_;
+    out.peak_10s_apm = peak_10s_apm_;
+    out.peak_60s_apm = peak_60s_apm_;
     out.total_keys = total_keys_;
     out.total_clicks = total_clicks_;
     out.elapsed_ms = clock_ms_;
