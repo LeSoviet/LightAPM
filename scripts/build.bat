@@ -1,0 +1,46 @@
+@echo off
+setlocal
+for %%I in ("%~dp0..") do set "ROOT=%%~fI"
+if not exist "%ROOT%\build" mkdir "%ROOT%\build"
+
+pushd "%ROOT%\resources"
+windres -I "%ROOT%\src" LightAPM.rc -O coff -o "%ROOT%\build\LightAPM.res"
+if errorlevel 1 (popd & exit /b 1)
+popd
+
+pushd "%ROOT%"
+set "CXXFLAGS=-std=c++17 -O2 -Wall -Wextra -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -Isrc -Isrc/core -Isrc/platform -Isrc/ui"
+
+g++ %CXXFLAGS% -municode -mwindows -static-libgcc -static-libstdc++ -o "build\LightAPM.exe" ^
+  "src\main.cpp" ^
+  "src\app.cpp" ^
+  "src\core\apm_engine.cpp" ^
+  "src\core\settings.cpp" ^
+  "src\core\format.cpp" ^
+  "src\core\input_filter.cpp" ^
+  "src\platform\util.cpp" ^
+  "src\platform\storage.cpp" ^
+  "src\platform\input_hook.cpp" ^
+  "src\ui\theme.cpp" ^
+  "src\ui\text.cpp" ^
+  "src\ui\gfx.cpp" ^
+  "src\ui\main_window.cpp" ^
+  "src\ui\overlay.cpp" ^
+  "src\ui\tray.cpp" ^
+  "build\LightAPM.res" ^
+  -lgdiplus -ldwrite -lgdi32 -luser32 -lshell32 -ladvapi32 -lole32 -luuid
+if errorlevel 1 (popd & exit /b 1)
+
+g++ %CXXFLAGS% -o "build\LightAPM-tests.exe" ^
+  "src\tests\test_main.cpp" ^
+  "src\core\apm_engine.cpp" ^
+  "src\core\settings.cpp" ^
+  "src\core\format.cpp" ^
+  "src\core\input_filter.cpp"
+if errorlevel 1 (popd & exit /b 1)
+
+"build\LightAPM-tests.exe"
+if errorlevel 1 (popd & exit /b 1)
+popd
+
+echo BUILD_OK

@@ -1,0 +1,140 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include "text.h"
+
+class App;
+
+class MainWindow {
+public:
+    static constexpr const wchar_t* kClassName = L"LightAPM.MainWindow";
+    static constexpr int kLogicalWidth = 600;
+    static constexpr int kLogicalHeight = 628;
+
+    void create(App* app, HINSTANCE instance);
+    void destroy();
+    HWND hwnd() const { return hwnd_; }
+
+    void refresh();
+    void invalidate_all();
+    void show();
+    void hide();
+    bool is_visible() const;
+    void on_dpi_changed(int dpi, const RECT* suggested);
+
+private:
+    enum Id {
+        ID_NONE = 0,
+        ID_RESET,
+        ID_PAUSE,
+        ID_OVERLAY,
+        ID_CLEAR,
+        ID_CHECK_KEYBOARD,
+        ID_CHECK_MOUSE,
+        ID_CHECK_INJECTED,
+        ID_CHECK_STARTUP,
+        ID_CHECK_CLICK_THROUGH,
+        ID_CHECK_BREAKDOWN,
+        ID_SLIDER_OPACITY,
+        ID_SLIDER_SCALE,
+        ID_COUNT
+    };
+
+    struct DrawState {
+        int apm = 0;
+        int keys_window = 0;
+        int clicks_window = 0;
+        int peak = 0;
+        int average = 0;
+        int64_t total_keys = 0;
+        int64_t total_clicks = 0;
+        int64_t elapsed_s = 0;
+        size_t sample_count = 0;
+        int sample_front = 0;
+        int sample_back = 0;
+        bool paused = false;
+        bool overlay_visible = false;
+        bool click_through = false;
+        bool breakdown = false;
+        bool startup = false;
+        bool count_keyboard = false;
+        bool count_mouse = false;
+        bool ignore_injected = false;
+        int opacity = 0;
+        int scale = 0;
+        bool dark = false;
+        COLORREF accent = 0;
+        size_t history_size = 0;
+        int64_t history_newest_start = -1;
+        int64_t history_newest_duration = -1;
+
+        bool operator==(const DrawState& other) const;
+    };
+
+    static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
+    LRESULT handle(UINT msg, WPARAM wparam, LPARAM lparam);
+
+    int s(int logical) const { return MulDiv(logical, dpi_, 96); }
+    void layout();
+    void recreate_fonts();
+    void destroy_fonts();
+    void paint(HDC target, int width, int height);
+    DrawState current_draw_state() const;
+
+    int hit_test(POINT pt) const;
+    void update_hover(POINT pt);
+    void on_mouse_down(POINT pt);
+    void on_mouse_move(POINT pt);
+    void on_mouse_up(POINT pt);
+    void clear_mouse_state();
+    void activate(int id);
+    void set_slider_from_x(int id, int x, bool save_on_release);
+    bool point_in(const RECT& rect, POINT pt) const;
+    bool interactive_id(int id) const;
+
+    App* app_ = nullptr;
+    HWND hwnd_ = nullptr;
+    int dpi_ = 96;
+    bool mouse_tracking_ = false;
+    int hover_id_ = ID_NONE;
+    int pressed_id_ = ID_NONE;
+    int drag_slider_ = ID_NONE;
+    bool has_draw_state_ = false;
+    DrawState last_draw_state_;
+
+    UiFont font_title_;
+    UiFont font_big_;
+    UiFont font_section_;
+    UiFont font_body_;
+    UiFont font_small_;
+    UiFont font_small_bold_;
+    UiFont font_button_;
+    UiFont font_value_;
+    UiFont font_hero_stat_;
+
+    RECT rc_status_{};
+    RECT rc_hero_{};
+    RECT rc_graph_{};
+    RECT rc_plot_{};
+    RECT rc_stat_[4]{};
+    RECT rc_reset_{};
+    RECT rc_pause_{};
+    RECT rc_overlay_{};
+    RECT rc_options_{};
+    RECT rc_history_{};
+    RECT rc_clear_{};
+    RECT rc_check_[6]{};
+    RECT rc_opacity_track_{};
+    RECT rc_scale_track_{};
+    RECT rc_opacity_hit_{};
+    RECT rc_scale_hit_{};
+};

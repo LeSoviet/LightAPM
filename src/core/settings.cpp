@@ -1,0 +1,257 @@
+#include "settings.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cctype>
+#include <limits>
+
+namespace {
+
+std::string trim(const std::string& value)
+{
+    size_t begin = 0;
+    size_t end = value.size();
+    while (begin < end && std::isspace(static_cast<unsigned char>(value[begin])))
+        ++begin;
+    while (end > begin && std::isspace(static_cast<unsigned char>(value[end - 1])))
+        --end;
+    return value.substr(begin, end - begin);
+}
+
+std::string lowercase(std::string value)
+{
+    for (char& c : value)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return value;
+}
+
+bool parse_int64(const std::string& text, int64_t& out)
+{
+    if (text.empty())
+        return false;
+    int64_t value = 0;
+    const char* first = text.data();
+    const char* last = first + text.size();
+    auto result = std::from_chars(first, last, value);
+    if (result.ec != std::errc() || result.ptr != last)
+        return false;
+    out = value;
+    return true;
+}
+
+bool parse_int(const std::string& text, int& out)
+{
+    int64_t value = 0;
+    if (!parse_int64(text, value) ||
+        value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max())
+        return false;
+    out = static_cast<int>(value);
+    return true;
+}
+
+bool parse_bool(const std::string& text, bool& out)
+{
+    const std::string lower = lowercase(text);
+    if (lower == "1" || lower == "true" || lower == "yes" || lower == "on") {
+        out = true;
+        return true;
+    }
+    if (lower == "0" || lower == "false" || lower == "no" || lower == "off") {
+        out = false;
+        return true;
+    }
+    return false;
+}
+
+std::vector<std::string> split_lines(const std::string& text)
+{
+    std::vector<std::string> lines;
+    size_t start = 0;
+    while (start <= text.size()) {
+        size_t end = text.find('\n', start);
+        if (end == std::string::npos)
+            end = text.size();
+        std::string line = text.substr(start, end - start);
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        lines.push_back(line);
+        if (end == text.size())
+            break;
+        start = end + 1;
+    }
+    return lines;
+}
+
+} // namespace
+
+bool overlay_position_is_set(const AppSettings& settings)
+{
+    return settings.overlay_x != kOverlayPosUnset && settings.overlay_y != kOverlayPosUnset;
+}
+
+void settings_clamp(AppSettings& settings)
+{
+    settings.overlay_opacity = std::clamp(settings.overlay_opacity, kOverlayOpacityMin, kOverlayOpacityMax);
+    settings.overlay_scale = std::clamp(settings.overlay_scale, kOverlayScaleMin, kOverlayScaleMax);
+    if ((settings.overlay_x == kOverlayPosUnset) != (settings.overlay_y == kOverlayPosUnset)) {
+        settings.overlay_x = kOverlayPosUnset;
+        settings.overlay_y = kOverlayPosUnset;
+    }
+}
+
+AppSettings settings_from_text(const std::string& text)
+{
+    AppSettings settings;
+
+    for (const std::string& raw_line : split_lines(text)) {
+        const std::string line = trim(raw_line);
+        if (line.empty() || line[0] == '#' || line[0] == ';')
+            continue;
+
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos)
+            continue;
+
+        const std::string key = lowercase(trim(line.substr(0, eq)));
+        const std::string value = trim(line.substr(eq + 1));
+
+        bool flag = false;
+        int number = 0;
+        if (key == "count_keyboard") {
+            if (parse_bool(value, flag))
+                settings.count_keyboard = flag;
+        } else if (key == "count_mouse") {
+            if (parse_bool(value, flag))
+                settings.count_mouse = flag;
+        } else if (key == "ignore_injected") {
+            if (parse_bool(value, flag))
+                settings.ignore_injected = flag;
+        } else if (key == "overlay_visible") {
+            if (parse_bool(value, flag))
+                settings.overlay_visible = flag;
+        } else if (key == "overlay_click_through") {
+            if (parse_bool(value, flag))
+                settings.overlay_click_through = flag;
+        } else if (key == "overlay_show_breakdown") {
+            if (parse_bool(value, flag))
+                settings.overlay_show_breakdown = flag;
+        } else if (key == "overlay_opacity") {
+            if (parse_int(value, number))
+                settings.overlay_opacity = number;
+        } else if (key == "overlay_scale") {
+            if (parse_int(value, number))
+                settings.overlay_scale = number;
+        } else if (key == "overlay_x") {
+            if (parse_int(value, number))
+                settings.overlay_x = number;
+        } else if (key == "overlay_y") {
+            if (parse_int(value, number))
+                settings.overlay_y = number;
+        }
+    }
+
+    settings_clamp(settings);
+    return settings;
+}
+
+std::string settings_to_text(const AppSettings& settings)
+{
+    auto flag = [](bool value) { return value ? "1" : "0"; };
+
+    std::string out;
+    out += "count_keyboard=";
+    out += flag(settings.count_keyboard);
+    out += "\ncount_mouse=";
+    out += flag(settings.count_mouse);
+    out += "\nignore_injected=";
+    out += flag(settings.ignore_injected);
+    out += "\noverlay_visible=";
+    out += flag(settings.overlay_visible);
+    out += "\noverlay_click_through=";
+    out += flag(settings.overlay_click_through);
+    out += "\noverlay_show_breakdown=";
+    out += flag(settings.overlay_show_breakdown);
+    out += "\noverlay_opacity=";
+    out += std::to_string(settings.overlay_opacity);
+    out += "\noverlay_scale=";
+    out += std::to_string(settings.overlay_scale);
+    if (overlay_position_is_set(settings)) {
+        out += "\noverlay_x=";
+        out += std::to_string(settings.overlay_x);
+        out += "\noverlay_y=";
+        out += std::to_string(settings.overlay_y);
+    }
+    out += "\n";
+    return out;
+}
+
+bool history_line_parse(const std::string& line, SessionRecord& out)
+{
+    std::vector<std::string> parts;
+    size_t start = 0;
+    while (true) {
+        size_t comma = line.find(',', start);
+        if (comma == std::string::npos) {
+            parts.push_back(line.substr(start));
+            break;
+        }
+        parts.push_back(line.substr(start, comma - start));
+        start = comma + 1;
+    }
+    if (parts.size() != 6)
+        return false;
+
+    int64_t values[6] = {};
+    for (size_t i = 0; i < 6; ++i) {
+        if (!parse_int64(parts[i], values[i]))
+            return false;
+    }
+    if (values[0] < 0 || values[1] < 0 || values[2] < 0 || values[3] < 0 ||
+        values[4] < 0 || values[4] > std::numeric_limits<int>::max() ||
+        values[5] < 0 || values[5] > std::numeric_limits<int>::max())
+        return false;
+
+    out.start_unix = values[0];
+    out.duration_ms = values[1];
+    out.keys = values[2];
+    out.clicks = values[3];
+    out.peak_apm = static_cast<int>(values[4]);
+    out.average_apm = static_cast<int>(values[5]);
+    return true;
+}
+
+std::string history_line_format(const SessionRecord& record)
+{
+    return std::to_string(record.start_unix) + "," +
+           std::to_string(record.duration_ms) + "," +
+           std::to_string(record.keys) + "," +
+           std::to_string(record.clicks) + "," +
+           std::to_string(record.peak_apm) + "," +
+           std::to_string(record.average_apm);
+}
+
+std::vector<SessionRecord> history_from_text(const std::string& text)
+{
+    std::vector<SessionRecord> history;
+    for (const std::string& raw_line : split_lines(text)) {
+        const std::string line = trim(raw_line);
+        if (line.empty() || line[0] == '#')
+            continue;
+        SessionRecord record;
+        if (history_line_parse(line, record))
+            history.push_back(record);
+    }
+    if (history.size() > kMaxHistoryEntries)
+        history.erase(history.begin(), history.end() - static_cast<ptrdiff_t>(kMaxHistoryEntries));
+    return history;
+}
+
+std::string history_to_text(const std::vector<SessionRecord>& history)
+{
+    std::string out;
+    for (const SessionRecord& record : history) {
+        out += history_line_format(record);
+        out += "\n";
+    }
+    return out;
+}

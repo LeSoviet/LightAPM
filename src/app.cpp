@@ -1,0 +1,547 @@
+#include "app.h"
+
+#include <algorithm>
+#include <string>
+
+#include "util.h"
+
+namespace {
+
+/* Input and decay are sampled every 100 ms, but the main window and overlay
+   repaint at most 5 times per second: smooth enough to read the decay, calm
+   enough not to flicker or spin the number. */
+constexpr UINT_PTR kTickTimerId = 1;
+constexpr UINT kTickIntervalMs = 100;
+constexpr int64_t kUiRefreshIntervalMs = 200;
+
+} // namespace
+
+UINT app_show_main_message()
+{
+    static const UINT message = RegisterWindowMessageW(L"LightAPM.ShowMain");
+    return message;
+}
+
+UINT app_taskbar_created_message()
+{
+    static const UINT message = RegisterWindowMessageW(L"TaskbarCreated");
+    return message;
+}
+
+UINT app_quit_message()
+{
+    static const UINT message = RegisterWindowMessageW(L"LightAPM.Quit");
+    return message;
+}
+
+App::~App()
+{
+    shutdown();
+}
+
+bool App::init(HINSTANCE instance, bool start_minimized)
+{
+    instance_ = instance;
+    start_minimized_ = start_minimized;
+
+    storage_ok_ = storage_init(storage_);
+    if (storage_ok_) {
+        storage_load_settings(storage_, settings_);
+        history_ = storage_load_history(storage_);
+    }
+    settings_clamp(settings_);
+    theme_ = load_theme();
+
+    apply_input_flags();
+    if (!input_hook_start(&input_queue_)) {
+        MessageBoxW(nullptr,
+                    L"LightAPM could not install the global keyboard and mouse hooks.",
+                    L"LightAPM", MB_ICONERROR | MB_OK);
+        return false;
+    }
+    hooks_started_ = true;
+
+    engine_.reset();
+    stats_ = engine_.stats();
+    session_now_ms_ = 0;
+    session_start_unix_ = unix_now_s();
+    last_tick_wall_ms_ = wall_now_ms();
+    last_tooltip_ms_ = 0;
+    last_ui_refresh_ms_ = 0;
+
+    icon_big_ = LoadIconW(instance_, MAKEINTRESOURCEW(101));
+    icon_small_ = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(101), IMAGE_ICON,
+                                                GetSystemMetrics(SM_CXSMICON),
+                                                GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+
+    main_window_.create(this, instance_);
+    if (!main_window_.hwnd()) {
+        input_hook_stop();
+        hooks_started_ = false;
+        return false;
+    }
+    apply_window_theme(main_window_.hwnd(), theme_);
+
+    overlay_.create(this, instance_);
+    overlay_.apply_state();
+
+    tray_.add(main_window_.hwnd(), icon_small_ ? icon_small_ : icon_big_, L"LightAPM");
+    update_tooltip(true);
+
+    register_hotkeys();
+    SetTimer(main_window_.hwnd(), kTickTimerId, kTickIntervalMs, nullptr);
+
+    if (!start_minimized_)
+        show_main();
+    return true;
+}
+
+void App::shutdown()
+{
+    if (!finalized_) {
+        tick();
+        archive_current();
+        engine_.reset();
+        stats_ = engine_.stats();
+        save_settings_now();
+        if (storage_ok_)
+            storage_save_history(storage_, history_);
+        finalized_ = true;
+    }
+
+    if (main_window_.hwnd())
+        KillTimer(main_window_.hwnd(), kTickTimerId);
+    unregister_hotkeys();
+    if (hooks_started_) {
+        input_hook_stop();
+        hooks_started_ = false;
+    }
+    if (tray_.added())
+        tray_.remove();
+    overlay_.destroy();
+    if (main_window_.hwnd())
+        main_window_.destroy();
+}
+
+void App::request_quit()
+{
+    if (quitting_)
+        return;
+    if (!finalized_) {
+        tick();
+        archive_current();
+        engine_.reset();
+        stats_ = engine_.stats();
+        save_settings_now();
+        if (storage_ok_)
+            storage_save_history(storage_, history_);
+        finalized_ = true;
+    }
+    quitting_ = true;
+
+    if (main_window_.hwnd())
+        KillTimer(main_window_.hwnd(), kTickTimerId);
+    unregister_hotkeys();
+    if (hooks_started_) {
+        input_hook_stop();
+        hooks_started_ = false;
+    }
+    if (tray_.added())
+        tray_.remove();
+    overlay_.destroy();
+    if (main_window_.hwnd())
+        main_window_.destroy();
+}
+
+void App::apply_input_flags()
+{
+    input_hook_set_flags(settings_.count_keyboard, settings_.count_mouse,
+                         settings_.ignore_injected);
+}
+
+void App::register_hotkeys()
+{
+    HWND hwnd = main_window_.hwnd();
+    if (!hwnd)
+        return;
+    const UINT mods = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT;
+    hotkeys_[0] = RegisterHotKey(hwnd, HOTKEY_TOGGLE_OVERLAY, mods, 'O') != FALSE;
+    hotkeys_[1] = RegisterHotKey(hwnd, HOTKEY_RESET, mods, 'R') != FALSE;
+    hotkeys_[2] = RegisterHotKey(hwnd, HOTKEY_PAUSE, mods, 'P') != FALSE;
+    hotkeys_[3] = RegisterHotKey(hwnd, HOTKEY_CLICK_THROUGH, mods, 'C') != FALSE;
+}
+
+void App::unregister_hotkeys()
+{
+    HWND hwnd = main_window_.hwnd();
+    for (int i = 0; i < 4; ++i) {
+        if (hwnd && hotkeys_[i])
+            UnregisterHotKey(hwnd, i + 1);
+        hotkeys_[i] = false;
+    }
+}
+
+void App::save_settings_now()
+{
+    if (storage_ok_)
+        storage_save_settings(storage_, settings_);
+}
+
+bool App::startup_enabled_live() const
+{
+    return startup_is_enabled();
+}
+
+void App::archive_current()
+{
+    if (stats_.total_keys == 0 && stats_.total_clicks == 0)
+        return;
+
+    SessionRecord record;
+    record.start_unix = session_start_unix_;
+    record.duration_ms = session_now_ms_;
+    record.keys = stats_.total_keys;
+    record.clicks = stats_.total_clicks;
+    record.peak_apm = stats_.peak_apm;
+    record.average_apm = stats_.average_apm;
+    history_.push_back(record);
+
+    if (history_.size() > kMaxHistoryEntries) {
+        const size_t excess = history_.size() - kMaxHistoryEntries;
+        history_.erase(history_.begin(), history_.begin() + static_cast<ptrdiff_t>(excess));
+    }
+    if (storage_ok_)
+        storage_save_history(storage_, history_);
+}
+
+void App::refresh_ui()
+{
+    overlay_.refresh();
+    main_window_.refresh();
+}
+
+void App::update_tooltip(bool force)
+{
+    (void)force;
+    HWND hwnd = main_window_.hwnd();
+    if (!hwnd)
+        return;
+
+    std::wstring tooltip = L"LightAPM";
+    if (paused_)
+        tooltip += L" - paused";
+    else
+        tooltip += L" - " + std::to_wstring(stats_.current_apm) + L" APM";
+
+    if (!tray_.added())
+        tray_.add(hwnd, icon_small_ ? icon_small_ : icon_big_, tooltip);
+    else
+        tray_.update_tooltip(tooltip);
+}
+
+void App::tick()
+{
+    const int64_t wall = wall_now_ms();
+    InputEvent event;
+    if (!paused_) {
+        int64_t delta = wall - last_tick_wall_ms_;
+        if (delta < 0)
+            delta = 0;
+        last_tick_wall_ms_ = wall;
+        session_now_ms_ += delta;
+
+        while (input_queue_.pop(event)) {
+            int64_t t = session_now_ms_ - (wall - event.time_ms);
+            if (t < 0)
+                t = 0;
+            if (t > session_now_ms_)
+                t = session_now_ms_;
+            engine_.record(event.kind, t);
+        }
+        engine_.advance(session_now_ms_);
+    } else {
+        while (input_queue_.pop(event)) {
+        }
+        last_tick_wall_ms_ = wall;
+    }
+
+    stats_ = engine_.stats();
+    if (last_ui_refresh_ms_ == 0 || wall - last_ui_refresh_ms_ >= kUiRefreshIntervalMs) {
+        last_ui_refresh_ms_ = wall;
+        refresh_ui();
+    }
+
+    if (wall - last_tooltip_ms_ >= 1000) {
+        last_tooltip_ms_ = wall;
+        update_tooltip(false);
+    }
+}
+
+void App::on_timer()
+{
+    tick();
+}
+
+void App::reset_session()
+{
+    tick();
+    archive_current();
+    engine_.reset();
+    stats_ = engine_.stats();
+    session_now_ms_ = 0;
+    session_start_unix_ = unix_now_s();
+    last_tick_wall_ms_ = wall_now_ms();
+    refresh_ui();
+    update_tooltip(true);
+}
+
+void App::toggle_pause()
+{
+    tick();
+    paused_ = !paused_;
+    last_tick_wall_ms_ = wall_now_ms();
+    stats_ = engine_.stats();
+    refresh_ui();
+    update_tooltip(true);
+}
+
+void App::toggle_overlay()
+{
+    settings_.overlay_visible = !settings_.overlay_visible;
+    overlay_.apply_state();
+    save_settings_now();
+    refresh_ui();
+}
+
+void App::on_system_theme_changed()
+{
+    theme_ = load_theme();
+    apply_window_theme(main_window_.hwnd(), theme_);
+    refresh_ui();
+}
+
+void App::set_click_through(bool enabled)
+{
+    settings_.overlay_click_through = enabled;
+    overlay_.apply_state();
+    save_settings_now();
+    refresh_ui();
+}
+
+void App::set_count_keyboard(bool enabled)
+{
+    settings_.count_keyboard = enabled;
+    apply_input_flags();
+    save_settings_now();
+    refresh_ui();
+}
+
+void App::set_count_mouse(bool enabled)
+{
+    settings_.count_mouse = enabled;
+    apply_input_flags();
+    save_settings_now();
+    refresh_ui();
+}
+
+void App::set_ignore_injected(bool enabled)
+{
+    settings_.ignore_injected = enabled;
+    apply_input_flags();
+    save_settings_now();
+    refresh_ui();
+}
+
+void App::set_overlay_show_breakdown(bool enabled)
+{
+    settings_.overlay_show_breakdown = enabled;
+    save_settings_now();
+    refresh_ui();
+}
+
+void App::set_startup(bool enabled)
+{
+    startup_set(enabled);
+    refresh_ui();
+}
+
+void App::set_overlay_opacity(int percent, bool save)
+{
+    const int value = std::clamp(percent, kOverlayOpacityMin, kOverlayOpacityMax);
+    if (value == settings_.overlay_opacity) {
+        if (save)
+            save_settings_now();
+        return;
+    }
+    settings_.overlay_opacity = value;
+    if (save)
+        save_settings_now();
+    refresh_ui();
+}
+
+void App::set_overlay_scale(int percent, bool save)
+{
+    const int value = std::clamp(percent, kOverlayScaleMin, kOverlayScaleMax);
+    if (value == settings_.overlay_scale) {
+        if (save)
+            save_settings_now();
+        return;
+    }
+    settings_.overlay_scale = value;
+    if (save)
+        save_settings_now();
+    refresh_ui();
+}
+
+void App::set_overlay_position(int x, int y)
+{
+    settings_.overlay_x = x;
+    settings_.overlay_y = y;
+    save_settings_now();
+}
+
+void App::clear_history()
+{
+    history_.clear();
+    if (storage_ok_)
+        storage_save_history(storage_, history_);
+    refresh_ui();
+}
+
+void App::show_main()
+{
+    if (!main_window_.hwnd())
+        return;
+    main_window_.show();
+    refresh_ui();
+}
+
+void App::on_close_requested()
+{
+    if (quitting_)
+        return;
+    main_window_.hide();
+}
+
+void App::on_main_destroyed()
+{
+    PostQuitMessage(0);
+}
+
+void App::on_session_end()
+{
+    tick();
+    archive_current();
+    engine_.reset();
+    stats_ = engine_.stats();
+    save_settings_now();
+    if (storage_ok_)
+        storage_save_history(storage_, history_);
+}
+
+void App::on_taskbar_created()
+{
+    update_tooltip(true);
+}
+
+void App::on_hotkey(int id)
+{
+    switch (id) {
+    case HOTKEY_TOGGLE_OVERLAY:
+        toggle_overlay();
+        break;
+    case HOTKEY_RESET:
+        reset_session();
+        break;
+    case HOTKEY_PAUSE:
+        toggle_pause();
+        break;
+    case HOTKEY_CLICK_THROUGH:
+        set_click_through(!settings_.overlay_click_through);
+        break;
+    default:
+        break;
+    }
+}
+
+void App::on_tray_message(WPARAM wparam, LPARAM lparam)
+{
+    (void)wparam;
+    if (lparam == WM_LBUTTONUP || lparam == WM_LBUTTONDBLCLK) {
+        show_main();
+    } else if (lparam == WM_RBUTTONUP || lparam == WM_CONTEXTMENU) {
+        show_tray_menu();
+    }
+}
+
+void App::show_tray_menu()
+{
+    HWND hwnd = main_window_.hwnd();
+    if (!hwnd)
+        return;
+
+    enum {
+        CMD_OPEN = 100,
+        CMD_TOGGLE_OVERLAY,
+        CMD_TOGGLE_CLICK_THROUGH,
+        CMD_TOGGLE_PAUSE,
+        CMD_RESET,
+        CMD_TOGGLE_STARTUP,
+        CMD_QUIT,
+    };
+
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return;
+
+    AppendMenuW(menu, MF_STRING, CMD_OPEN, L"Open LightAPM");
+    SetMenuDefaultItem(menu, CMD_OPEN, FALSE);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (settings_.overlay_visible ? MF_CHECKED : 0),
+                CMD_TOGGLE_OVERLAY, L"Show overlay");
+    AppendMenuW(menu, MF_STRING | (settings_.overlay_click_through ? MF_CHECKED : 0),
+                CMD_TOGGLE_CLICK_THROUGH, L"Click-through overlay");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (paused_ ? MF_CHECKED : 0),
+                CMD_TOGGLE_PAUSE, L"Pause counting");
+    AppendMenuW(menu, MF_STRING, CMD_RESET, L"Reset session");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (startup_is_enabled() ? MF_CHECKED : 0),
+                CMD_TOGGLE_STARTUP, L"Start with Windows");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, CMD_QUIT, L"Quit");
+
+    POINT point{};
+    GetCursorPos(&point);
+    SetForegroundWindow(hwnd);
+    const int command = TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+                                         point.x, point.y, hwnd, nullptr);
+    PostMessageW(hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+
+    switch (command) {
+    case CMD_OPEN:
+        show_main();
+        break;
+    case CMD_TOGGLE_OVERLAY:
+        toggle_overlay();
+        break;
+    case CMD_TOGGLE_CLICK_THROUGH:
+        set_click_through(!settings_.overlay_click_through);
+        break;
+    case CMD_TOGGLE_PAUSE:
+        toggle_pause();
+        break;
+    case CMD_RESET:
+        reset_session();
+        break;
+    case CMD_TOGGLE_STARTUP:
+        set_startup(!startup_is_enabled());
+        break;
+    case CMD_QUIT:
+        request_quit();
+        break;
+    default:
+        break;
+    }
+}

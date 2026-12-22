@@ -1,0 +1,117 @@
+#include <cwchar>
+
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#include <objidl.h>
+#include <gdiplus.h>
+
+#include "app.h"
+#include "text.h"
+
+namespace {
+
+void enable_per_monitor_dpi()
+{
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (!user32)
+        return;
+    using SetProcessDpiAwarenessContextFn = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
+    auto set_context = reinterpret_cast<SetProcessDpiAwarenessContextFn>(
+        reinterpret_cast<void*>(GetProcAddress(user32, "SetProcessDpiAwarenessContext")));
+    if (set_context && set_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+        return;
+    using SetProcessDpiAwareFn = BOOL(WINAPI*)();
+    auto set_aware = reinterpret_cast<SetProcessDpiAwareFn>(
+        reinterpret_cast<void*>(GetProcAddress(user32, "SetProcessDPIAware")));
+    if (set_aware)
+        set_aware();
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
+{
+    enable_per_monitor_dpi();
+
+    bool start_minimized = false;
+    bool quit_requested = false;
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv) {
+        for (int i = 1; i < argc; ++i) {
+            if (wcscmp(argv[i], L"--minimized") == 0 || wcscmp(argv[i], L"--tray") == 0)
+                start_minimized = true;
+            else if (wcscmp(argv[i], L"--quit") == 0)
+                quit_requested = true;
+        }
+        LocalFree(argv);
+    }
+
+    if (quit_requested) {
+        HWND existing = FindWindowW(MainWindow::kClassName, nullptr);
+        const UINT quit_message = RegisterWindowMessageW(L"LightAPM.Quit");
+        if (existing && quit_message)
+            PostMessageW(existing, quit_message, 0, 0);
+        return 0;
+    }
+
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\LightAPM.SingleInstance");
+    const bool already_running = mutex && GetLastError() == ERROR_ALREADY_EXISTS;
+    if (already_running) {
+        const UINT show_message = RegisterWindowMessageW(L"LightAPM.ShowMain");
+        HWND existing = FindWindowW(MainWindow::kClassName, nullptr);
+        if (existing && show_message)
+            PostMessageW(existing, show_message, 0, 0);
+        CloseHandle(mutex);
+        return 0;
+    }
+
+    Gdiplus::GdiplusStartupInput input;
+    ULONG_PTR token = 0;
+    if (Gdiplus::GdiplusStartup(&token, &input, nullptr) != Gdiplus::Ok) {
+        MessageBoxW(nullptr, L"LightAPM could not initialize GDI+.", L"LightAPM",
+                    MB_ICONERROR | MB_OK);
+        if (mutex)
+            CloseHandle(mutex);
+        return 1;
+    }
+
+    if (!text_init()) {
+        MessageBoxW(nullptr, L"LightAPM could not initialize DirectWrite text rendering.",
+                    L"LightAPM", MB_ICONERROR | MB_OK);
+        Gdiplus::GdiplusShutdown(token);
+        if (mutex) {
+            ReleaseMutex(mutex);
+            CloseHandle(mutex);
+        }
+        return 1;
+    }
+
+    int exit_code = 0;
+    {
+        App app;
+        if (app.init(instance, start_minimized)) {
+            MSG msg{};
+            while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            app.shutdown();
+            exit_code = static_cast<int>(msg.wParam);
+        } else {
+            exit_code = 1;
+        }
+    }
+
+    text_shutdown();
+    Gdiplus::GdiplusShutdown(token);
+    if (mutex) {
+        ReleaseMutex(mutex);
+        CloseHandle(mutex);
+    }
+    return exit_code;
+}
