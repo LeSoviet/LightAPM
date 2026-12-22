@@ -18,7 +18,7 @@ class MainWindow {
 public:
     static constexpr const wchar_t* kClassName = L"LightAPM.MainWindow";
     static constexpr int kLogicalWidth = 600;
-    static constexpr int kLogicalHeight = 628;
+    static constexpr int kLogicalHeight = 708;
 
     void create(App* app, HINSTANCE instance);
     void destroy();
@@ -116,7 +116,6 @@ private:
     bool has_draw_state_ = false;
     DrawState last_draw_state_;
 
-    UiFont font_title_;
     UiFont font_big_;
     UiFont font_section_;
     UiFont font_body_;

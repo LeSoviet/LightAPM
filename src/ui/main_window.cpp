@@ -46,6 +46,29 @@ const wchar_t* overlay_anchor_name(int anchor)
     }
 }
 
+std::wstring fit_text_to_width(Canvas& canvas, const UiFont& font, const std::wstring& text,
+                               int max_width)
+{
+    if (max_width <= 0 || text.empty())
+        return std::wstring();
+    if (canvas.text_size(font, text).cx <= max_width)
+        return text;
+
+    const std::wstring ellipsis = L"...";
+    std::wstring trimmed = text;
+    while (!trimmed.empty()) {
+        trimmed.pop_back();
+        if (!trimmed.empty()) {
+            const wchar_t last = trimmed.back();
+            if (last >= 0xD800 && last <= 0xDBFF)
+                trimmed.pop_back();
+        }
+        if (canvas.text_size(font, trimmed + ellipsis).cx <= max_width)
+            return trimmed + ellipsis;
+    }
+    return canvas.text_size(font, ellipsis).cx <= max_width ? ellipsis : std::wstring();
+}
+
 LONG outer_width(int dpi)
 {
     RECT rect{ 0, 0, MulDiv(MainWindow::kLogicalWidth, dpi, 96),
@@ -142,7 +165,6 @@ void MainWindow::destroy()
 
 void MainWindow::destroy_fonts()
 {
-    font_title_ = UiFont{};
     font_big_ = UiFont{};
     font_section_ = UiFont{};
     font_body_ = UiFont{};
@@ -157,7 +179,6 @@ void MainWindow::recreate_fonts()
 {
     const wchar_t* display = L"Segoe UI Variable Display";
     const wchar_t* body = L"Segoe UI Variable Text";
-    font_title_ = make_ui_font(21, 600, display, dpi_);
     font_big_ = make_ui_font(50, 600, display, dpi_);
     font_section_ = make_ui_font(13, 600, body, dpi_);
     font_body_ = make_ui_font(12, 400, body, dpi_);
@@ -226,10 +247,10 @@ void MainWindow::layout()
     rc_anchor_ = { rc_pause_.right + button_gap, s(360), rc_pause_.right + button_gap + button_width, s(392) };
     rc_overlay_ = { rc_anchor_.right + button_gap, s(360), rc_anchor_.right + button_gap + button_width, s(392) };
 
-    rc_options_ = { x0, s(400), x0 + s(332), s(588) };
-    rc_history_ = { rc_options_.right + s(10), s(400), x1, s(588) };
-    rc_clear_ = { rc_history_.right - s(14) - s(44), rc_history_.top + s(7),
-                  rc_history_.right - s(14), rc_history_.top + s(29) };
+    rc_options_ = { x0, s(400), x0 + s(332), s(664) };
+    rc_history_ = { rc_options_.right + s(10), s(400), x1, s(664) };
+    rc_clear_ = { rc_history_.right - s(14) - s(44), rc_history_.top + s(11),
+                  rc_history_.right - s(14), rc_history_.top + s(33) };
 
     const int inner_x = rc_options_.left + s(14);
     const int inner_width = rc_options_.right - s(14) - inner_x;
@@ -239,18 +260,18 @@ void MainWindow::layout()
         const int row = i / 2;
         const int column = i % 2;
         const int left = column == 0 ? inner_x : column_two_x;
-        const int top = rc_options_.top + s(26) + row * s(18);
-        rc_check_[i] = { left, top, left + column_width, top + s(18) };
+        const int top = rc_options_.top + s(44) + row * s(26);
+        rc_check_[i] = { left, top, left + column_width, top + s(20) };
     }
 
-    rc_opacity_track_ = { inner_x, rc_options_.top + s(130),
-                          inner_x + inner_width, rc_options_.top + s(134) };
-    rc_opacity_hit_ = { inner_x, rc_options_.top + s(116),
-                        inner_x + inner_width, rc_options_.top + s(144) };
-    rc_scale_track_ = { inner_x, rc_options_.top + s(166),
-                        inner_x + inner_width, rc_options_.top + s(170) };
-    rc_scale_hit_ = { inner_x, rc_options_.top + s(152),
-                      inner_x + inner_width, rc_options_.top + s(180) };
+    rc_opacity_track_ = { inner_x, rc_options_.top + s(184),
+                          inner_x + inner_width, rc_options_.top + s(190) };
+    rc_opacity_hit_ = { inner_x, rc_options_.top + s(168),
+                        inner_x + inner_width, rc_options_.top + s(206) };
+    rc_scale_track_ = { inner_x, rc_options_.top + s(236),
+                        inner_x + inner_width, rc_options_.top + s(242) };
+    rc_scale_hit_ = { inner_x, rc_options_.top + s(220),
+                      inner_x + inner_width, rc_options_.top + s(258) };
 }
 
 MainWindow::DrawState MainWindow::current_draw_state() const
@@ -328,9 +349,6 @@ void MainWindow::paint(HDC target, int width, int height)
         return;
 
     // Header.
-    RECT title_rect{ s(12), s(10), s(kLogicalWidth) - s(12), s(42) };
-    canvas.text(font_title_, L"LightAPM", title_rect, DT_LEFT, theme.text);
-
     if (paused) {
         canvas.boxed(rc_status_.left, rc_status_.top, rc_status_.right, rc_status_.bottom, s(13),
                      blend_color(theme.card, theme.warn, 0.18),
@@ -519,8 +537,8 @@ void MainWindow::paint(HDC target, int width, int height)
     canvas.boxed(rc_options_.left, rc_options_.top, rc_options_.right, rc_options_.bottom, s(12),
                  theme.card, theme.border);
     {
-        RECT title{ rc_options_.left + s(14), rc_options_.top + s(8),
-                    rc_options_.right - s(14), rc_options_.top + s(28) };
+        RECT title{ rc_options_.left + s(14), rc_options_.top + s(12),
+                    rc_options_.right - s(14), rc_options_.top + s(32) };
         canvas.text(font_section_, L"Options", title, DT_LEFT, theme.text);
 
         struct CheckDef {
@@ -600,8 +618,8 @@ void MainWindow::paint(HDC target, int width, int height)
     canvas.boxed(rc_history_.left, rc_history_.top, rc_history_.right, rc_history_.bottom, s(12),
                  theme.card, theme.border);
     {
-        RECT title{ rc_history_.left + s(14), rc_history_.top + s(7),
-                    rc_clear_.left - s(4), rc_history_.top + s(25) };
+        RECT title{ rc_history_.left + s(14), rc_history_.top + s(12),
+                    rc_clear_.left - s(4), rc_history_.top + s(32) };
         canvas.text(font_section_, L"History", title, DT_LEFT, theme.text);
 
         const bool has_history = !history.empty();
@@ -614,16 +632,16 @@ void MainWindow::paint(HDC target, int width, int height)
         }
 
         const HistorySummary summary = history_summarize(history);
-        RECT summary_rect{ rc_history_.left + s(14), rc_history_.top + s(25),
-                           rc_history_.right - s(14), rc_history_.top + s(41) };
+        RECT summary_rect{ rc_history_.left + s(14), rc_history_.top + s(36),
+                           rc_history_.right - s(14), rc_history_.top + s(52) };
         canvas.text(font_small_bold_, format_history_summary(summary), summary_rect,
                     DT_LEFT, theme.text2);
 
-        const int row_start = rc_history_.top + s(43);
-        const int row_height = s(45);
+        const int row_start = rc_history_.top + s(60);
+        const int row_height = s(62);
         if (!has_history) {
             RECT empty_rect{ rc_history_.left + s(14), row_start,
-                             rc_history_.right - s(14), rc_history_.bottom - s(12) };
+                             rc_history_.right - s(14), rc_history_.bottom - s(16) };
             canvas.text(font_body_, L"No sessions yet", empty_rect, DT_CENTER, theme.text2);
         } else {
             int row_y = row_start;
@@ -631,16 +649,24 @@ void MainWindow::paint(HDC target, int width, int height)
             for (auto it = history.rbegin(); it != history.rend() && shown < 3; ++it, ++shown) {
                 const SessionRecord& record = *it;
                 const bool is_best = history_record_is_best(record, summary);
-                RECT line1{ rc_history_.left + s(14), row_y,
-                            rc_history_.right - s(14), row_y + s(15) };
-                RECT line2{ rc_history_.left + s(14), row_y + s(15),
-                            rc_history_.right - s(14), row_y + s(30) };
-                RECT line3{ rc_history_.left + s(14), row_y + s(30),
-                            rc_history_.right - s(14), row_y + s(45) };
-                RECT app_rect{ line1.left, line1.top, line1.right - s(92), line1.bottom };
-                RECT date_rect{ app_rect.right, line1.top, line1.right, line1.bottom };
+                const int line1_top = row_y + s(5);
+                RECT line1{ rc_history_.left + s(14), line1_top,
+                            rc_history_.right - s(14), line1_top + s(16) };
+                RECT line2{ rc_history_.left + s(14), line1_top + s(18),
+                            rc_history_.right - s(14), line1_top + s(34) };
+                RECT line3{ rc_history_.left + s(14), line1_top + s(36),
+                            rc_history_.right - s(14), line1_top + s(52) };
 
-                const std::wstring app = widen_utf8(app_display_text(record.app));
+                const std::wstring date_text = format_local_datetime(record.start_unix);
+                const int date_width = std::min(
+                    static_cast<int>(line1.right - line1.left),
+                    static_cast<int>(canvas.text_size(font_small_, date_text).cx));
+                RECT date_rect{ line1.right - date_width, line1.top, line1.right, line1.bottom };
+                RECT app_rect{ line1.left, line1.top,
+                               std::max(line1.left, date_rect.left - s(8)), line1.bottom };
+                const std::wstring app = fit_text_to_width(
+                    canvas, font_small_bold_, widen_utf8(app_display_text(record.app)),
+                    static_cast<int>(app_rect.right - app_rect.left));
                 const std::wstring peak_avg = L"Peak " + std::to_wstring(record.peak_apm) +
                                               L" \u00B7 Avg " +
                                               std::to_wstring(record.average_apm);
@@ -649,8 +675,7 @@ void MainWindow::paint(HDC target, int width, int height)
 
                 canvas.text(font_small_bold_, app, app_rect, DT_LEFT,
                             is_best ? theme.accent : theme.text);
-                canvas.text(font_small_, format_local_datetime(record.start_unix), date_rect,
-                            DT_RIGHT, theme.text2);
+                canvas.text(font_small_, date_text, date_rect, DT_RIGHT, theme.text2);
                 canvas.text(font_small_, peak_avg, line2, DT_LEFT, theme.text);
                 canvas.text(font_small_, format_duration(record.duration_ms), line2,
                             DT_RIGHT, theme.text2);
@@ -669,7 +694,7 @@ void MainWindow::paint(HDC target, int width, int height)
         }
     }
 
-    RECT footer{ s(12), s(594), s(kLogicalWidth) - s(12), s(614) };
+    RECT footer{ s(12), s(672), s(kLogicalWidth) - s(12), s(692) };
     canvas.text(font_small_,
                 L"Hotkeys: Ctrl+Shift+O overlay  \u00B7  +R reset  \u00B7  +P pause  \u00B7  +C click-through",
                 footer, DT_CENTER, theme.text2);
