@@ -93,7 +93,12 @@ void settings_clamp(AppSettings& settings)
 {
     settings.overlay_opacity = std::clamp(settings.overlay_opacity, kOverlayOpacityMin, kOverlayOpacityMax);
     settings.overlay_scale = std::clamp(settings.overlay_scale, kOverlayScaleMin, kOverlayScaleMax);
+    settings.overlay_anchor = std::clamp(settings.overlay_anchor, kOverlayAnchorFree, kOverlayAnchorBottomRight);
     if ((settings.overlay_x == kOverlayPosUnset) != (settings.overlay_y == kOverlayPosUnset)) {
+        settings.overlay_x = kOverlayPosUnset;
+        settings.overlay_y = kOverlayPosUnset;
+    }
+    if (settings.overlay_anchor != kOverlayAnchorFree) {
         settings.overlay_x = kOverlayPosUnset;
         settings.overlay_y = kOverlayPosUnset;
     }
@@ -102,6 +107,7 @@ void settings_clamp(AppSettings& settings)
 AppSettings settings_from_text(const std::string& text)
 {
     AppSettings settings;
+    bool anchor_seen = false;
 
     for (const std::string& raw_line : split_lines(text)) {
         const std::string line = trim(raw_line);
@@ -138,6 +144,11 @@ AppSettings settings_from_text(const std::string& text)
         } else if (key == "overlay_opacity") {
             if (parse_int(value, number))
                 settings.overlay_opacity = number;
+        } else if (key == "overlay_anchor") {
+            if (parse_int(value, number)) {
+                settings.overlay_anchor = number;
+                anchor_seen = true;
+            }
         } else if (key == "overlay_scale") {
             if (parse_int(value, number))
                 settings.overlay_scale = number;
@@ -150,6 +161,11 @@ AppSettings settings_from_text(const std::string& text)
         }
     }
 
+    /* Legacy configs have no overlay_anchor: keep a saved free position, or
+       fall back to the default top-right corner for fresh installs. */
+    if (!anchor_seen)
+        settings.overlay_anchor = overlay_position_is_set(settings) ? kOverlayAnchorFree
+                                                                  : kOverlayAnchorTopRight;
     settings_clamp(settings);
     return settings;
 }
@@ -175,7 +191,9 @@ std::string settings_to_text(const AppSettings& settings)
     out += std::to_string(settings.overlay_opacity);
     out += "\noverlay_scale=";
     out += std::to_string(settings.overlay_scale);
-    if (overlay_position_is_set(settings)) {
+    out += "\noverlay_anchor=";
+    out += std::to_string(settings.overlay_anchor);
+    if (settings.overlay_anchor == kOverlayAnchorFree && overlay_position_is_set(settings)) {
         out += "\noverlay_x=";
         out += std::to_string(settings.overlay_x);
         out += "\noverlay_y=";

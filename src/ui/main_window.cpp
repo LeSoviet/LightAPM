@@ -13,19 +13,39 @@
 #include "gfx.h"
 #include "theme.h"
 
+namespace {
+
+const wchar_t* overlay_anchor_name(int anchor)
+{
+    switch (anchor) {
+    case kOverlayAnchorTopLeft:
+        return L"Top left";
+    case kOverlayAnchorTopRight:
+        return L"Top right";
+    case kOverlayAnchorBottomLeft:
+        return L"Bottom left";
+    case kOverlayAnchorBottomRight:
+        return L"Bottom right";
+    default:
+        return L"Free";
+    }
+}
+
+} // namespace
+
 bool MainWindow::DrawState::operator==(const DrawState& other) const
 {
     return std::tie(apm, keys_window, clicks_window, peak, average, total_keys, total_clicks,
                     elapsed_s, sample_count, sample_front, sample_back, paused, overlay_visible,
                     click_through, breakdown, startup, count_keyboard, count_mouse,
-                    ignore_injected, opacity, scale, dark, accent, history_size,
+                    ignore_injected, opacity, scale, anchor, dark, accent, history_size,
                     history_newest_start, history_newest_duration) ==
            std::tie(other.apm, other.keys_window, other.clicks_window, other.peak, other.average,
                     other.total_keys, other.total_clicks, other.elapsed_s, other.sample_count,
                     other.sample_front, other.sample_back, other.paused, other.overlay_visible,
                     other.click_through, other.breakdown, other.startup, other.count_keyboard,
                     other.count_mouse, other.ignore_injected, other.opacity, other.scale,
-                    other.dark, other.accent, other.history_size,
+                    other.anchor, other.dark, other.accent, other.history_size,
                     other.history_newest_start, other.history_newest_duration);
 }
 
@@ -166,10 +186,11 @@ void MainWindow::layout()
     }
 
     const int button_gap = s(8);
-    const int button_width = (x1 - x0 - button_gap * 2) / 3;
+    const int button_width = (x1 - x0 - button_gap * 3) / 4;
     rc_reset_ = { x0, s(360), x0 + button_width, s(392) };
     rc_pause_ = { rc_reset_.right + button_gap, s(360), rc_reset_.right + button_gap + button_width, s(392) };
-    rc_overlay_ = { rc_pause_.right + button_gap, s(360), rc_pause_.right + button_gap + button_width, s(392) };
+    rc_anchor_ = { rc_pause_.right + button_gap, s(360), rc_pause_.right + button_gap + button_width, s(392) };
+    rc_overlay_ = { rc_anchor_.right + button_gap, s(360), rc_anchor_.right + button_gap + button_width, s(392) };
 
     rc_options_ = { x0, s(400), x0 + s(332), s(588) };
     rc_history_ = { rc_options_.right + s(10), s(400), x1, s(588) };
@@ -229,6 +250,7 @@ MainWindow::DrawState MainWindow::current_draw_state() const
     state.ignore_injected = settings.ignore_injected;
     state.opacity = settings.overlay_opacity;
     state.scale = settings.overlay_scale;
+    state.anchor = settings.overlay_anchor;
     state.dark = app_->theme().dark;
     state.accent = app_->theme().accent;
     state.history_size = history.size();
@@ -451,6 +473,9 @@ void MainWindow::paint(HDC target, int width, int height)
     };
     draw_button(rc_reset_, L"Reset session", ID_RESET, true);
     draw_button(rc_pause_, paused ? L"Resume" : L"Pause", ID_PAUSE, false);
+    draw_button(rc_anchor_,
+                std::wstring(L"Anchor: ") + overlay_anchor_name(settings.overlay_anchor),
+                ID_ANCHOR, false);
     draw_button(rc_overlay_, settings.overlay_visible ? L"Hide overlay" : L"Show overlay",
                 ID_OVERLAY, false);
 
@@ -613,6 +638,8 @@ int MainWindow::hit_test(POINT pt) const
         return ID_RESET;
     if (point_in(rc_pause_, pt))
         return ID_PAUSE;
+    if (point_in(rc_anchor_, pt))
+        return ID_ANCHOR;
     if (point_in(rc_overlay_, pt))
         return ID_OVERLAY;
     if (point_in(rc_clear_, pt) && app_ && !app_->history().empty())
@@ -734,6 +761,9 @@ void MainWindow::activate(int id)
         break;
     case ID_PAUSE:
         app_->toggle_pause();
+        break;
+    case ID_ANCHOR:
+        app_->cycle_overlay_anchor();
         break;
     case ID_OVERLAY:
         app_->toggle_overlay();

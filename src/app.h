@@ -75,6 +75,8 @@ public:
     void set_startup(bool enabled);
     void set_overlay_opacity(int percent, bool save);
     void set_overlay_scale(int percent, bool save);
+    void set_overlay_anchor(int anchor);
+    void cycle_overlay_anchor();
     void set_overlay_position(int x, int y);
     void clear_history();
 

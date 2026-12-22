@@ -393,8 +393,34 @@ void App::set_overlay_scale(int percent, bool save)
     refresh_ui();
 }
 
+void App::set_overlay_anchor(int anchor)
+{
+    const int value = std::clamp(anchor, kOverlayAnchorFree, kOverlayAnchorBottomRight);
+    if (value != settings_.overlay_anchor) {
+        settings_.overlay_anchor = value;
+        if (value != kOverlayAnchorFree) {
+            settings_.overlay_x = kOverlayPosUnset;
+            settings_.overlay_y = kOverlayPosUnset;
+        }
+        save_settings_now();
+    }
+    overlay_.force_render();
+    refresh_ui();
+}
+
+void App::cycle_overlay_anchor()
+{
+    int next = settings_.overlay_anchor;
+    do {
+        next = next >= kOverlayAnchorBottomRight ? kOverlayAnchorTopLeft : next + 1;
+    } while (next == kOverlayAnchorFree);
+    set_overlay_anchor(next);
+}
+
 void App::set_overlay_position(int x, int y)
 {
+    if (settings_.overlay_anchor != kOverlayAnchorFree)
+        settings_.overlay_anchor = kOverlayAnchorFree;
     settings_.overlay_x = x;
     settings_.overlay_y = y;
     save_settings_now();
@@ -484,6 +510,10 @@ void App::show_tray_menu()
         CMD_OPEN = 100,
         CMD_TOGGLE_OVERLAY,
         CMD_TOGGLE_CLICK_THROUGH,
+        CMD_ANCHOR_TOP_LEFT,
+        CMD_ANCHOR_TOP_RIGHT,
+        CMD_ANCHOR_BOTTOM_LEFT,
+        CMD_ANCHOR_BOTTOM_RIGHT,
         CMD_TOGGLE_PAUSE,
         CMD_RESET,
         CMD_TOGGLE_STARTUP,
@@ -501,6 +531,28 @@ void App::show_tray_menu()
                 CMD_TOGGLE_OVERLAY, L"Show overlay");
     AppendMenuW(menu, MF_STRING | (settings_.overlay_click_through ? MF_CHECKED : 0),
                 CMD_TOGGLE_CLICK_THROUGH, L"Click-through overlay");
+
+    HMENU anchor_menu = CreatePopupMenu();
+    if (anchor_menu) {
+        struct AnchorItem {
+            int anchor;
+            const wchar_t* label;
+        };
+        const AnchorItem anchors[] = {
+            { kOverlayAnchorTopLeft, L"Top left" },
+            { kOverlayAnchorTopRight, L"Top right" },
+            { kOverlayAnchorBottomLeft, L"Bottom left" },
+            { kOverlayAnchorBottomRight, L"Bottom right" },
+        };
+        for (const AnchorItem& item : anchors) {
+            AppendMenuW(anchor_menu,
+                        MF_STRING | (settings_.overlay_anchor == item.anchor ? MF_CHECKED : 0),
+                        CMD_ANCHOR_TOP_LEFT + (item.anchor - kOverlayAnchorTopLeft), item.label);
+        }
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(anchor_menu),
+                    L"Overlay position");
+    }
+
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (paused_ ? MF_CHECKED : 0),
                 CMD_TOGGLE_PAUSE, L"Pause counting");
@@ -528,6 +580,18 @@ void App::show_tray_menu()
         break;
     case CMD_TOGGLE_CLICK_THROUGH:
         set_click_through(!settings_.overlay_click_through);
+        break;
+    case CMD_ANCHOR_TOP_LEFT:
+        set_overlay_anchor(kOverlayAnchorTopLeft);
+        break;
+    case CMD_ANCHOR_TOP_RIGHT:
+        set_overlay_anchor(kOverlayAnchorTopRight);
+        break;
+    case CMD_ANCHOR_BOTTOM_LEFT:
+        set_overlay_anchor(kOverlayAnchorBottomLeft);
+        break;
+    case CMD_ANCHOR_BOTTOM_RIGHT:
+        set_overlay_anchor(kOverlayAnchorBottomRight);
         break;
     case CMD_TOGGLE_PAUSE:
         toggle_pause();

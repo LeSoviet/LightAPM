@@ -12,7 +12,7 @@ Native C++17 / Win32, single executable, no installer, service, driver or admini
 
 - **Live APM with smooth decay:** each key press adds to the rate and the value continuously decays when you stop, so it never stays stuck.
 - **Accurate key counting:** one action per press + release cycle; holding a key (OS auto-repeat) counts once, while mouse clicks count once per button press.
-- **Compact overlay:** topmost, draggable, resizable and opacity-controlled; width follows the actual number of digits. Optional keys/clicks breakdown, click-through mode, right-click opens the main window.
+- **Compact overlay:** topmost, draggable, resizable and opacity-controlled; width follows the actual number of digits. Optional keys/clicks breakdown, click-through mode, right-click opens the main window. Snap to a screen corner (top/bottom, left/right) from the tray menu or the **Anchor** button.
 - **Main window:** current APM, peak and average, activity graph for the last 5 minutes with an adaptive axis (0-400 by default), keys/clicks/actions totals and session time.
 - **Session history:** recent sessions with peak, average, duration, date and action count; Reset archives the current session and Clear empties the list.
 - **Global hotkeys:** toggle overlay, reset, pause and click-through without leaving the game.
@@ -41,14 +41,14 @@ Run `LightAPM.exe`. The main window and overlay appear; the overlay stays above 
 | `Ctrl+Shift+P` | Pause / resume counting |
 | `Ctrl+Shift+C` | Toggle overlay click-through |
 
-- **Move the overlay:** drag it with the left mouse button. Its position is saved and clamped to the visible monitor area.
+- **Move the overlay:** drag it with the left mouse button (dragging switches it to a free position). Or pick a screen corner with the tray menu **Overlay position** (top/bottom, left/right) or the **Anchor** button in the main window, which cycles the corners. The chosen corner is re-applied on every monitor/DPI change.
 - **Overlay menu:** right-click the overlay to open the main window. Use the main window or tray menu for the remaining actions.
 - **Click-through:** when enabled, mouse clicks pass through the overlay to the app or game underneath. Disable it from the main window checkbox, tray menu or `Ctrl+Shift+C`.
 - **Close button:** hides LightAPM to the tray and keeps counting. Quit from the tray menu or run `LightAPM.exe --quit`.
 
 ## Settings and data
 
-- Settings: `%APPDATA%\LightAPM\config.ini` (counting toggles, overlay visibility/click-through/breakdown, opacity, scale and saved overlay position).
+- Settings: `%APPDATA%\LightAPM\config.ini` (counting toggles, overlay visibility/click-through/breakdown, opacity, scale, corner anchor or saved overlay position).
 - History: `%APPDATA%\LightAPM\history.csv` (last 100 sessions).
 - "Start with Windows" writes a per-user `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\LightAPM` entry pointing to the current executable with `--minimized`.
 

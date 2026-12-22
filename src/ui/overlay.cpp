@@ -259,10 +259,33 @@ void Overlay::render()
     HMONITOR monitor = MonitorFromRect(&desired, MONITOR_DEFAULTTONEAREST);
     MONITORINFO info{};
     info.cbSize = sizeof(info);
-    if (monitor && GetMonitorInfoW(monitor, &info)) {
-        const RECT& work = info.rcWork;
-        const int work_width = static_cast<int>(work.right - work.left);
-        const int work_height = static_cast<int>(work.bottom - work.top);
+    RECT work = desired;
+    if (monitor && GetMonitorInfoW(monitor, &info))
+        work = info.rcWork;
+    const int margin = static_cast<int>(std::lround(12.0f * scale));
+    const int work_width = static_cast<int>(work.right - work.left);
+    const int work_height = static_cast<int>(work.bottom - work.top);
+
+    if (settings.overlay_anchor == kOverlayAnchorTopLeft) {
+        x = static_cast<int>(work.left) + margin;
+        y = static_cast<int>(work.top) + margin;
+    } else if (settings.overlay_anchor == kOverlayAnchorTopRight) {
+        x = static_cast<int>(work.right) - margin - pixel_width;
+        y = static_cast<int>(work.top) + margin;
+    } else if (settings.overlay_anchor == kOverlayAnchorBottomLeft) {
+        x = static_cast<int>(work.left) + margin;
+        y = static_cast<int>(work.bottom) - margin - pixel_height;
+    } else if (settings.overlay_anchor == kOverlayAnchorBottomRight) {
+        x = static_cast<int>(work.right) - margin - pixel_width;
+        y = static_cast<int>(work.bottom) - margin - pixel_height;
+    } else {
+        if (overlay_position_is_set(settings)) {
+            x = settings.overlay_x;
+            y = settings.overlay_y;
+        } else {
+            x = static_cast<int>(work.right) - margin - pixel_width;
+            y = static_cast<int>(work.top) + margin;
+        }
         x = pixel_width >= work_width
                 ? static_cast<int>(work.left)
                 : std::clamp(x, static_cast<int>(work.left), static_cast<int>(work.right) - pixel_width);

@@ -6,6 +6,11 @@
 #include <vector>
 
 constexpr int kOverlayPosUnset = (-2147483647 - 1);
+constexpr int kOverlayAnchorFree = 0;
+constexpr int kOverlayAnchorTopLeft = 1;
+constexpr int kOverlayAnchorTopRight = 2;
+constexpr int kOverlayAnchorBottomLeft = 3;
+constexpr int kOverlayAnchorBottomRight = 4;
 constexpr int kOverlayOpacityMin = 35;
 constexpr int kOverlayOpacityMax = 100;
 constexpr int kOverlayScaleMin = 75;
@@ -21,6 +26,7 @@ struct AppSettings {
     bool overlay_show_breakdown = true;
     int overlay_opacity = 85;
     int overlay_scale = 100;
+    int overlay_anchor = kOverlayAnchorTopRight;
     int overlay_x = kOverlayPosUnset;
     int overlay_y = kOverlayPosUnset;
 };

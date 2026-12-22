@@ -303,6 +303,7 @@ static void test_settings_parse_and_clamp()
     CHECK(defaults.overlay_show_breakdown);
     CHECK(defaults.overlay_opacity == 85);
     CHECK(defaults.overlay_scale == 100);
+    CHECK(defaults.overlay_anchor == kOverlayAnchorTopRight);
     CHECK(!overlay_position_is_set(defaults));
 
     const std::string text =
@@ -316,6 +317,7 @@ static void test_settings_parse_and_clamp()
         "overlay_show_breakdown=0\r\n"
         "overlay_opacity=5\r\n"
         "overlay_scale=999\r\n"
+        "overlay_anchor=7\r\n"
         "overlay_x=120\r\n"
         "overlay_y=not-a-number\r\n"
         "unknown_key=whatever\r\n";
@@ -328,9 +330,11 @@ static void test_settings_parse_and_clamp()
     CHECK(!parsed.overlay_show_breakdown);
     CHECK(parsed.overlay_opacity == kOverlayOpacityMin);
     CHECK(parsed.overlay_scale == kOverlayScaleMax);
+    CHECK(parsed.overlay_anchor == kOverlayAnchorBottomRight);
     CHECK(!overlay_position_is_set(parsed));
 
     AppSettings with_position = defaults;
+    with_position.overlay_anchor = kOverlayAnchorFree;
     with_position.overlay_x = 42;
     with_position.overlay_y = -7;
     std::string formatted = settings_to_text(with_position);
@@ -339,7 +343,15 @@ static void test_settings_parse_and_clamp()
     CHECK(reparsed.overlay_x == 42);
     CHECK(reparsed.overlay_y == -7);
 
+    /* Legacy config without overlay_anchor keeps the saved free position. */
+    const std::string legacy = "overlay_x=120\noverlay_y=80\n";
+    AppSettings legacy_settings = settings_from_text(legacy);
+    CHECK(legacy_settings.overlay_anchor == kOverlayAnchorFree);
+    CHECK(legacy_settings.overlay_x == 120);
+    CHECK(legacy_settings.overlay_y == 80);
+
     AppSettings full = parsed;
+    full.overlay_anchor = kOverlayAnchorFree;
     full.overlay_x = 10;
     full.overlay_y = 20;
     AppSettings roundtrip = settings_from_text(settings_to_text(full));
@@ -351,8 +363,17 @@ static void test_settings_parse_and_clamp()
     CHECK(roundtrip.overlay_show_breakdown == full.overlay_show_breakdown);
     CHECK(roundtrip.overlay_opacity == full.overlay_opacity);
     CHECK(roundtrip.overlay_scale == full.overlay_scale);
+    CHECK(roundtrip.overlay_anchor == full.overlay_anchor);
     CHECK(roundtrip.overlay_x == full.overlay_x);
     CHECK(roundtrip.overlay_y == full.overlay_y);
+
+    AppSettings anchored = defaults;
+    anchored.overlay_anchor = kOverlayAnchorBottomLeft;
+    anchored.overlay_x = 5;
+    anchored.overlay_y = 6;
+    AppSettings anchored_roundtrip = settings_from_text(settings_to_text(anchored));
+    CHECK(anchored_roundtrip.overlay_anchor == kOverlayAnchorBottomLeft);
+    CHECK(!overlay_position_is_set(anchored_roundtrip));
 }
 
 static void test_history_text()

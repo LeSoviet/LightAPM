@@ -41,14 +41,14 @@ description: Work on LightAPM's APM engine, global input hook, Win32 main window
 - Layout: hero 48..140 (big APM 50 px), graph 148..286 with plot left +44 for tick labels, stats 294..352, buttons 360..392, options/history 400..588, footer 594..614.
 - Graph axis: five ticks; default 0/100/200/300/400; adaptive steps `{100, 200, 250, 500, 1000, 2000, 2500, 5000}` so `step * 4 >= max(samples, current APM)`.
 - `Canvas::text` adds `DT_VCENTER | DT_SINGLELINE`; `text_draw` seeds the DirectWrite render target from the canvas DC before drawing and copies back only the glyph box, so overlapping rects never erase earlier text.
-- Overlay: `WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE` (+ `WS_EX_TRANSPARENT` click-through). Left drag, right click shows main, position clamped/saved. Width follows actual digits; no 3-digit reserve. Padding 8x4 (x/y), gap 8, line gap 2, radius 14, big font 34 at 100%. The main window is normal z-order and must never be made topmost.
+- Overlay: `WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE` (+ `WS_EX_TRANSPARENT` click-through). Left drag, right click shows main, position clamped/saved. Width follows actual digits; no 3-digit reserve. Corner anchors (`overlay_anchor`, 12 px margin) are recomputed on every render; free positions persist as `overlay_x/y` and dragging clears the anchor. Padding 8x4 (x/y), gap 8, line gap 2, radius 14, big font 34 at 100%. The main window is normal z-order and must never be made topmost.
 - Direct interaction (click, drag, toggle) repaints immediately; periodic refresh is throttled in `app.cpp` (`kTickIntervalMs = 100`, `kUiRefreshIntervalMs = 200`).
 
 ### Persistence and startup (`src\platform\storage.*`)
 
 - Data dir: `%APPDATA%\LightAPM` (`config.ini`, `history.csv`); atomic write via `.tmp` + `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)`.
 - History CSV: `start_unix,duration_ms,keys,clicks,peak_apm,avg_apm`, max 100 entries.
-- Settings INI keys: `count_keyboard`, `count_mouse`, `ignore_injected`, `overlay_visible`, `overlay_click_through`, `overlay_show_breakdown`, `overlay_opacity`, `overlay_scale`, optional `overlay_x`/`overlay_y`. `theme` is intentionally ignored (system theme only).
+- Settings INI keys: `count_keyboard`, `count_mouse`, `ignore_injected`, `overlay_visible`, `overlay_click_through`, `overlay_show_breakdown`, `overlay_opacity`, `overlay_scale`, `overlay_anchor` (0 free, 1 top-left, 2 top-right, 3 bottom-left, 4 bottom-right; legacy files without the key keep a saved free position or default to top-right), optional `overlay_x`/`overlay_y` (free positions only). `theme` is intentionally ignored (system theme only).
 - Startup: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\LightAPM = "<exe>" --minimized`, validated against current exe path.
 
 ## Common Tasks

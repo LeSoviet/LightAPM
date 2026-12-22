@@ -36,6 +36,7 @@ private:
         ID_NONE = 0,
         ID_RESET,
         ID_PAUSE,
+        ID_ANCHOR,
         ID_OVERLAY,
         ID_CLEAR,
         ID_CHECK_KEYBOARD,
@@ -71,6 +72,7 @@ private:
         bool ignore_injected = false;
         int opacity = 0;
         int scale = 0;
+        int anchor = 0;
         bool dark = false;
         COLORREF accent = 0;
         size_t history_size = 0;
@@ -128,6 +130,7 @@ private:
     RECT rc_stat_[4]{};
     RECT rc_reset_{};
     RECT rc_pause_{};
+    RECT rc_anchor_{};
     RECT rc_overlay_{};
     RECT rc_options_{};
     RECT rc_history_{};
