@@ -145,6 +145,9 @@ AppSettings settings_from_text(const std::string& text)
         } else if (key == "overlay_click_through") {
             if (parse_bool(value, flag))
                 settings.overlay_click_through = flag;
+        } else if (key == "overlay_box") {
+            if (parse_bool(value, flag))
+                settings.overlay_box = flag;
         } else if (key == "overlay_items") {
             settings.overlay_layout = overlay_layout_from_text(value);
             overlay_items_seen = true;
@@ -218,6 +221,8 @@ std::string settings_to_text(const AppSettings& settings)
     out += flag(settings.overlay_visible);
     out += "\noverlay_click_through=";
     out += flag(settings.overlay_click_through);
+    out += "\noverlay_box=";
+    out += flag(settings.overlay_box);
     out += "\noverlay_items=";
     out += overlay_layout_to_text(settings.overlay_layout);
     out += "\noverlay_opacity=";

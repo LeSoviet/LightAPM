@@ -25,6 +25,7 @@ struct AppSettings {
     bool ignore_injected = true;
     bool overlay_visible = true;
     bool overlay_click_through = false;
+    bool overlay_box = false;
     OverlayLayout overlay_layout = overlay_layout_default();
     int overlay_opacity = 85;
     int overlay_scale = 100;

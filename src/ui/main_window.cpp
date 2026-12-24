@@ -95,8 +95,9 @@ bool MainWindow::DrawState::operator==(const DrawState& other) const
 {
     return std::tie(apm, keys_window, clicks_window, peak, average, total_keys, total_clicks,
                     elapsed_s, sample_count, sample_front, sample_back, paused, session_active,
-                    overlay_visible, click_through, overlay_layout, startup, count_keyboard,
-                    count_mouse, ignore_injected, opacity, scale, anchor, dark, accent,
+                    overlay_visible, click_through, box_overlay, overlay_layout, startup,
+                    count_keyboard, count_mouse, ignore_injected, opacity, scale, anchor, dark,
+                    accent,
                     history_size, history_best_peak, history_newest_start,
                     history_newest_duration, today_key, records_avg_cpu_temp,
                     records_max_cpu_temp, records_avg_gpu_temp, records_max_gpu_temp,
@@ -107,10 +108,11 @@ bool MainWindow::DrawState::operator==(const DrawState& other) const
            std::tie(other.apm, other.keys_window, other.clicks_window, other.peak, other.average,
                     other.total_keys, other.total_clicks, other.elapsed_s, other.sample_count,
                     other.sample_front, other.sample_back, other.paused, other.session_active,
-                    other.overlay_visible, other.click_through, other.overlay_layout,
-                    other.startup, other.count_keyboard, other.count_mouse,
-                    other.ignore_injected, other.opacity, other.scale, other.anchor, other.dark,
-                    other.accent, other.history_size, other.history_best_peak,
+                    other.overlay_visible, other.click_through, other.box_overlay,
+                    other.overlay_layout, other.startup, other.count_keyboard,
+                    other.count_mouse, other.ignore_injected, other.opacity, other.scale,
+                    other.anchor, other.dark, other.accent, other.history_size,
+                    other.history_best_peak,
                     other.history_newest_start, other.history_newest_duration, other.today_key,
                     other.records_avg_cpu_temp, other.records_max_cpu_temp,
                     other.records_avg_gpu_temp, other.records_max_gpu_temp,
@@ -249,32 +251,40 @@ void MainWindow::layout()
     const int x0 = s(12);
     const int x1 = s(kLogicalWidth) - s(12);
 
-    rc_hero_ = { x0, s(12), x1, s(104) };
+    const int button_gap = s(8);
+    const int top_width = (x1 - x0 - button_gap) / 2;
+    rc_reset_ = { x0, s(12), x0 + top_width, s(44) };
+    rc_pause_ = { rc_reset_.right + button_gap, s(12),
+                  rc_reset_.right + button_gap + top_width, s(44) };
+
+    rc_hero_ = { x0, s(52), x1, s(144) };
     rc_status_ = { rc_hero_.right - s(276), rc_hero_.top + s(8),
                    rc_hero_.right - s(206), rc_hero_.top + s(30) };
 
-    rc_graph_ = { x0, s(112), x1, s(250) };
+    rc_graph_ = { x0, s(152), x1, s(290) };
     rc_plot_ = { rc_graph_.left + s(44), rc_graph_.top + s(40),
                  rc_graph_.right - s(16), rc_graph_.bottom - s(14) };
 
-    rc_hardware_ = { x0, s(258), x1, s(316) };
+    rc_hardware_ = { x0, s(298), x1, s(356) };
 
     const int stat_gap = s(8);
     const int stat_width = (x1 - x0 - stat_gap * 3) / 4;
     for (int i = 0; i < 4; ++i) {
         const int left = x0 + i * (stat_width + stat_gap);
-        rc_stat_[i] = { left, s(324), left + stat_width, s(382) };
+        rc_stat_[i] = { left, s(364), left + stat_width, s(422) };
     }
 
-    const int button_gap = s(8);
     const int button_width = (x1 - x0 - button_gap * 3) / 4;
-    rc_reset_ = { x0, s(390), x0 + button_width, s(422) };
-    rc_pause_ = { rc_reset_.right + button_gap, s(390), rc_reset_.right + button_gap + button_width, s(422) };
-    rc_anchor_ = { rc_pause_.right + button_gap, s(390), rc_pause_.right + button_gap + button_width, s(422) };
-    rc_overlay_ = { rc_anchor_.right + button_gap, s(390), rc_anchor_.right + button_gap + button_width, s(422) };
+    rc_overlay_box_ = { x0, s(430), x0 + button_width, s(462) };
+    rc_click_through_ = { rc_overlay_box_.right + button_gap, s(430),
+                          rc_overlay_box_.right + button_gap + button_width, s(462) };
+    rc_anchor_ = { rc_click_through_.right + button_gap, s(430),
+                   rc_click_through_.right + button_gap + button_width, s(462) };
+    rc_overlay_ = { rc_anchor_.right + button_gap, s(430),
+                    rc_anchor_.right + button_gap + button_width, s(462) };
 
-    rc_overlay_items_ = { x0, s(430), x0 + s(332), s(694) };
-    rc_records_ = { rc_overlay_items_.right + s(10), s(430), x1, s(694) };
+    rc_overlay_items_ = { x0, s(470), x0 + s(332), s(734) };
+    rc_records_ = { rc_overlay_items_.right + s(10), s(470), x1, s(734) };
     rc_clear_ = { rc_records_.right - s(14) - s(44), rc_records_.top + s(11),
                   rc_records_.right - s(14), rc_records_.top + s(33) };
     rc_overlay_reset_ = { rc_overlay_items_.right - s(14) - s(44),
@@ -300,12 +310,12 @@ void MainWindow::layout()
         }
     }
 
-    rc_options_ = { x0, s(702), x1, s(810) };
+    rc_options_ = { x0, s(742), x1, s(850) };
     {
         const int inner_x = rc_options_.left + s(14);
         const int column_width = s(142);
         const int column_two_x = inner_x + s(150);
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 4; ++i) {
             const int row = i / 2;
             const int column = i % 2;
             const int left = column == 0 ? inner_x : column_two_x;
@@ -350,6 +360,7 @@ MainWindow::DrawState MainWindow::current_draw_state() const
     state.session_active = app_->session_active();
     state.overlay_visible = settings.overlay_visible;
     state.click_through = settings.overlay_click_through;
+    state.box_overlay = settings.overlay_box;
     state.overlay_layout = settings.overlay_layout;
     state.startup = app_->startup_enabled_live();
     state.count_keyboard = settings.count_keyboard;
@@ -578,12 +589,12 @@ void MainWindow::paint(HDC target, int width, int height)
             { L"CPU temp", hardware.cpu_temp_available
                                ? format_temperature(hardware.cpu_temp_deci_c) : L"--",
               hardware.cpu_temp_available },
-            { L"CPU usage", hardware.cpu_usage_available
-                                ? format_percent(hardware.cpu_usage_percent) : L"--",
-              hardware.cpu_usage_available },
             { L"GPU temp", hardware.gpu_temp_available
                                ? format_temperature(hardware.gpu_temp_deci_c) : L"--",
               hardware.gpu_temp_available },
+            { L"CPU usage", hardware.cpu_usage_available
+                                ? format_percent(hardware.cpu_usage_percent) : L"--",
+              hardware.cpu_usage_available },
             { L"GPU usage", hardware.gpu_usage_available
                                 ? format_percent(hardware.gpu_usage_percent) : L"--",
               hardware.gpu_usage_available },
@@ -628,7 +639,8 @@ void MainWindow::paint(HDC target, int width, int height)
     }
 
     // Controls.
-    auto draw_button = [&](const RECT& rect, const std::wstring& label, int id, bool primary) {
+    auto draw_button = [&](const RECT& rect, const std::wstring& label, int id,
+                           bool primary, bool active) {
         const bool enabled = interactive_id(id);
         const bool hover = enabled && hover_id_ == id;
         const bool down = enabled && pressed_id_ == id;
@@ -645,6 +657,12 @@ void MainWindow::paint(HDC target, int width, int height)
                                  : theme.accent);
             edge = fill;
             text_color = theme.on_accent;
+        } else if (active) {
+            fill = down ? blend_color(theme.accent, RGB(0, 0, 0), 0.18)
+                        : (hover ? blend_color(theme.accent, RGB(255, 255, 255), 0.14)
+                                 : theme.accent);
+            edge = fill;
+            text_color = theme.on_accent;
         } else {
             fill = down ? theme.pressed : (hover ? theme.hover : theme.control);
             edge = (hover || down) ? blend_color(theme.border, theme.text2, 0.35) : theme.border;
@@ -653,13 +671,16 @@ void MainWindow::paint(HDC target, int width, int height)
         canvas.boxed(rect.left, rect.top, rect.right, rect.bottom, s(8), fill, edge);
         canvas.text(font_button_, label, rect, DT_CENTER, text_color);
     };
-    draw_button(rc_reset_, L"End session", ID_RESET, true);
-    draw_button(rc_pause_, paused ? L"Resume" : L"Pause", ID_PAUSE, false);
+    draw_button(rc_reset_, L"End session", ID_RESET, true, false);
+    draw_button(rc_pause_, paused ? L"Resume" : L"Pause", ID_PAUSE, false, false);
+    draw_button(rc_overlay_box_, L"Box overlay", ID_OVERLAY_BOX, false, settings.overlay_box);
+    draw_button(rc_click_through_, L"Click-through", ID_CLICK_THROUGH, false,
+                settings.overlay_click_through);
     draw_button(rc_anchor_,
                 std::wstring(L"Anchor: ") + overlay_anchor_name(settings.overlay_anchor),
-                ID_ANCHOR, false);
+                ID_ANCHOR, false, false);
     draw_button(rc_overlay_, settings.overlay_visible ? L"Hide overlay" : L"Show overlay",
-                ID_OVERLAY, false);
+                ID_OVERLAY, false, false);
 
     // Overlay items card.
     canvas.boxed(rc_overlay_items_.left, rc_overlay_items_.top, rc_overlay_items_.right,
@@ -755,14 +776,13 @@ void MainWindow::paint(HDC target, int width, int height)
             int id;
             bool checked;
         };
-        const CheckDef checks[5] = {
+        const CheckDef checks[4] = {
             { L"Keyboard", ID_CHECK_KEYBOARD, settings.count_keyboard },
             { L"Mouse clicks", ID_CHECK_MOUSE, settings.count_mouse },
             { L"Ignore injected", ID_CHECK_INJECTED, settings.ignore_injected },
             { L"Start with Windows", ID_CHECK_STARTUP, app_->startup_enabled_live() },
-            { L"Click-through", ID_CHECK_CLICK_THROUGH, settings.overlay_click_through },
         };
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 4; ++i) {
             const RECT& row = rc_check_[i];
             const int id = checks[i].id;
             const bool hover = hover_id_ == id;
@@ -957,7 +977,7 @@ void MainWindow::paint(HDC target, int width, int height)
         }
     }
 
-    RECT footer{ s(12), s(818), s(kLogicalWidth) - s(12), s(838) };
+    RECT footer{ s(12), s(858), s(kLogicalWidth) - s(12), s(878) };
     canvas.text(font_small_,
                 L"Hotkeys: Ctrl+Shift+O overlay  \u00B7  +R end session  \u00B7  +P pause  \u00B7  +C click-through",
                 footer, DT_CENTER, theme.text2);
@@ -991,6 +1011,10 @@ int MainWindow::hit_test(POINT pt) const
         return ID_ANCHOR;
     if (point_in(rc_overlay_, pt))
         return ID_OVERLAY;
+    if (point_in(rc_overlay_box_, pt))
+        return ID_OVERLAY_BOX;
+    if (point_in(rc_click_through_, pt))
+        return ID_CLICK_THROUGH;
     if (point_in(rc_clear_, pt) && interactive_id(ID_CLEAR))
         return ID_CLEAR;
     if (point_in(rc_overlay_reset_, pt))
@@ -1003,7 +1027,7 @@ int MainWindow::hit_test(POINT pt) const
         if (point_in(rc_overlay_down_[i], pt) && i + 1 < kOverlayItemCount)
             return ID_OVERLAY_DOWN_BASE + i;
     }
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 4; ++i) {
         if (point_in(rc_check_[i], pt))
             return ID_CHECK_KEYBOARD + i;
     }
@@ -1170,6 +1194,12 @@ void MainWindow::activate(int id)
     case ID_OVERLAY:
         app_->toggle_overlay();
         break;
+    case ID_OVERLAY_BOX:
+        app_->set_overlay_box(!settings.overlay_box);
+        break;
+    case ID_CLICK_THROUGH:
+        app_->set_click_through(!settings.overlay_click_through);
+        break;
     case ID_CLEAR:
         app_->clear_history();
         break;
@@ -1184,9 +1214,6 @@ void MainWindow::activate(int id)
         break;
     case ID_CHECK_STARTUP:
         app_->set_startup(!app_->startup_enabled_live());
-        break;
-    case ID_CHECK_CLICK_THROUGH:
-        app_->set_click_through(!settings.overlay_click_through);
         break;
     case ID_OVERLAY_RESET:
         app_->reset_overlay_layout();

@@ -53,8 +53,56 @@ struct OverlaySegment {
     float label_width = 0.0f;
     float value_slot_width = 0.0f;
     float left = 0.0f;
+    float top = 0.0f;
+    float value_left = 0.0f;
     int value_alpha = 255;
 };
+
+void fill_rounded_rect(uint32_t* bits, int width, int height, float l, float t, float r,
+                       float b, float radius, int cr, int cg, int cb, int alpha)
+{
+    if (!bits || alpha <= 0 || r <= l || b <= t)
+        return;
+    radius = std::clamp(radius, 0.0f, std::min(r - l, b - t) * 0.5f);
+    const float cx = (l + r) * 0.5f;
+    const float cy = (t + b) * 0.5f;
+    const float hx = (r - l) * 0.5f - radius;
+    const float hy = (b - t) * 0.5f - radius;
+    const int x0 = std::clamp(static_cast<int>(std::floor(l)) - 1, 0, width);
+    const int x1 = std::clamp(static_cast<int>(std::ceil(r)) + 1, 0, width);
+    const int y0 = std::clamp(static_cast<int>(std::floor(t)) - 1, 0, height);
+    const int y1 = std::clamp(static_cast<int>(std::ceil(b)) + 1, 0, height);
+    for (int py = y0; py < y1; ++py) {
+        for (int px = x0; px < x1; ++px) {
+            const float qx = std::fabs(static_cast<float>(px) + 0.5f - cx) - hx;
+            const float qy = std::fabs(static_cast<float>(py) + 0.5f - cy) - hy;
+            const float ox = std::max(qx, 0.0f);
+            const float oy = std::max(qy, 0.0f);
+            const float dist = std::sqrt(ox * ox + oy * oy) +
+                               std::min(std::max(qx, qy), 0.0f) - radius;
+            if (dist >= 0.5f)
+                continue;
+            const float coverage = dist <= -0.5f ? 1.0f : (0.5f - dist);
+            const int sa = static_cast<int>(static_cast<float>(alpha) * coverage + 0.5f);
+            if (sa <= 0)
+                continue;
+            uint32_t& pixel = bits[py * width + px];
+            const int inv = 255 - sa;
+            const int da = static_cast<int>((pixel >> 24) & 0xFF);
+            const int dr = static_cast<int>((pixel >> 16) & 0xFF);
+            const int dg = static_cast<int>((pixel >> 8) & 0xFF);
+            const int db = static_cast<int>(pixel & 0xFF);
+            const int oa = (255 * sa + da * inv + 127) / 255;
+            const int orr = (cr * sa + dr * inv + 127) / 255;
+            const int og = (cg * sa + dg * inv + 127) / 255;
+            const int ob = (cb * sa + db * inv + 127) / 255;
+            pixel = (static_cast<uint32_t>(oa) << 24) |
+                    (static_cast<uint32_t>(orr) << 16) |
+                    (static_cast<uint32_t>(og) << 8) |
+                    static_cast<uint32_t>(ob);
+        }
+    }
+}
 
 } // namespace
 
@@ -110,6 +158,7 @@ void Overlay::reset_cache()
     last_paused_ = false;
     last_opacity_ = -1;
     last_scale_ = -1;
+    last_box_ = false;
     last_layout_ = OverlayLayout{};
     last_fps_ = -1;
     last_hw_ = HardwareReading{};
@@ -171,6 +220,7 @@ void Overlay::refresh()
         last_paused_ == paused &&
         last_opacity_ == settings.overlay_opacity &&
         last_scale_ == settings.overlay_scale &&
+        last_box_ == settings.overlay_box &&
         last_layout_ == settings.overlay_layout &&
         (!fps_shown || last_fps_ == fps_value) &&
         last_hw_ == hw &&
@@ -299,8 +349,6 @@ void Overlay::render()
 
     const float row_height = std::max(static_cast<float>(row_label_size.cy),
                                       static_cast<float>(row_value_size.cy));
-    const float content_height = row_height;
-    const int pixel_height = std::max(1, static_cast<int>(std::ceil(pad_y * 2.0f + content_height)));
 
     RECT window_rect{};
     GetWindowRect(hwnd_, &window_rect);
@@ -313,48 +361,127 @@ void Overlay::render()
     } else {
         work = monitor_info.rcWork;
     }
-    /* The overlay is a single long strip spanning the whole monitor work area. */
-    const int pixel_width = std::max(1, static_cast<int>(work.right - work.left));
-    const float available_width = std::max(1.0f, static_cast<float>(pixel_width) - pad_x * 2.0f);
 
-    float total_width = 0.0f;
-    for (const OverlaySegment& segment : segments)
-        total_width += segment.label_width + label_gap + segment.value_slot_width;
-    const float segment_gap_total =
-        segments.size() > 1 ? min_segment_gap * static_cast<float>(segments.size() - 1) : 0.0f;
-
-    if (segments.size() == 1) {
-        const float width = segments[0].label_width + label_gap + segments[0].value_slot_width;
-        segments[0].left = pad_x + (available_width - width) * 0.5f;
-    } else if (total_width + segment_gap_total <= available_width) {
-        /* Even columns across the full width, each label/value group centered. */
-        const float column_width = available_width / static_cast<float>(segments.size());
+    const bool box_mode = settings.overlay_box;
+    int pixel_width = 0;
+    int pixel_height = 0;
+    if (box_mode) {
+        /* Compact vertical stats panel: one label/value row per enabled item. */
+        const float box_pad_x = 12.0f * scale;
+        const float box_pad_y = 8.0f * scale;
+        const float row_gap = 4.0f * scale;
+        const float value_gap = 14.0f * scale;
+        float max_label_width = 0.0f;
+        float max_value_width = 0.0f;
+        for (const OverlaySegment& segment : segments) {
+            max_label_width = std::max(max_label_width, segment.label_width);
+            max_value_width = std::max(max_value_width, segment.value_slot_width);
+        }
+        const float content_width = max_label_width + value_gap + max_value_width;
+        const float content_height =
+            static_cast<float>(segments.size()) * row_height +
+            static_cast<float>(segments.size() - 1) * row_gap;
+        pixel_width = std::max(1, static_cast<int>(std::ceil(content_width + box_pad_x * 2.0f)));
+        pixel_height =
+            std::max(1, static_cast<int>(std::ceil(content_height + box_pad_y * 2.0f)));
+        const float value_right = box_pad_x + max_label_width + value_gap + max_value_width;
         for (size_t i = 0; i < segments.size(); ++i) {
             OverlaySegment& segment = segments[i];
-            const float width =
-                segment.label_width + label_gap + segment.value_slot_width;
-            segment.left = pad_x + static_cast<float>(i) * column_width +
-                           std::max(0.0f, (column_width - width) * 0.5f);
+            segment.left = box_pad_x;
+            segment.top = box_pad_y + static_cast<float>(i) * (row_height + row_gap);
+            segment.value_left = value_right - segment.value_slot_width;
         }
     } else {
-        const float gap = min_segment_gap;
-        float x = pad_x;
+        const float content_height = row_height;
+        pixel_height =
+            std::max(1, static_cast<int>(std::ceil(pad_y * 2.0f + content_height)));
+        /* Bar mode: a single long strip spanning the whole monitor work area. */
+        pixel_width = std::max(1, static_cast<int>(work.right - work.left));
+        const float available_width =
+            std::max(1.0f, static_cast<float>(pixel_width) - pad_x * 2.0f);
+
+        float total_width = 0.0f;
+        for (const OverlaySegment& segment : segments)
+            total_width += segment.label_width + label_gap + segment.value_slot_width;
+        const float segment_gap_total =
+            segments.size() > 1 ? min_segment_gap * static_cast<float>(segments.size() - 1)
+                                : 0.0f;
+
+        if (segments.size() == 1) {
+            const float width =
+                segments[0].label_width + label_gap + segments[0].value_slot_width;
+            segments[0].left = pad_x + (available_width - width) * 0.5f;
+        } else if (total_width + segment_gap_total <= available_width) {
+            /* Even columns across the full width, each label/value group centered. */
+            const float column_width = available_width / static_cast<float>(segments.size());
+            for (size_t i = 0; i < segments.size(); ++i) {
+                OverlaySegment& segment = segments[i];
+                const float width =
+                    segment.label_width + label_gap + segment.value_slot_width;
+                segment.left = pad_x + static_cast<float>(i) * column_width +
+                               std::max(0.0f, (column_width - width) * 0.5f);
+            }
+        } else {
+            const float gap = min_segment_gap;
+            float x = pad_x;
+            for (OverlaySegment& segment : segments) {
+                segment.left = x;
+                x += segment.label_width + label_gap + segment.value_slot_width + gap;
+            }
+        }
         for (OverlaySegment& segment : segments) {
-            segment.left = x;
-            x += segment.label_width + label_gap + segment.value_slot_width + gap;
+            segment.top = pad_y;
+            segment.value_left = segment.left + segment.label_width + label_gap;
         }
     }
 
     const int margin = static_cast<int>(std::lround(12.0f * scale));
+    const int work_width = static_cast<int>(work.right - work.left);
     const int work_height = static_cast<int>(work.bottom - work.top);
+    auto clamp_x = [&](int value) {
+        return pixel_width >= work_width
+                   ? static_cast<int>(work.left)
+                   : std::clamp(value, static_cast<int>(work.left),
+                                static_cast<int>(work.right) - pixel_width);
+    };
+    auto clamp_y = [&](int value) {
+        return pixel_height >= work_height
+                   ? static_cast<int>(work.top)
+                   : std::clamp(value, static_cast<int>(work.top),
+                                static_cast<int>(work.bottom) - pixel_height);
+    };
     int x = static_cast<int>(work.left);
     int y = static_cast<int>(work.top) + margin;
-    if (dragging_) {
+    if (box_mode) {
+        if (dragging_) {
+            x = clamp_x(static_cast<int>(window_rect.left));
+            y = clamp_y(static_cast<int>(window_rect.top));
+        } else if (settings.overlay_anchor == kOverlayAnchorTopLeft) {
+            x = static_cast<int>(work.left) + margin;
+            y = static_cast<int>(work.top) + margin;
+        } else if (settings.overlay_anchor == kOverlayAnchorTopRight) {
+            x = static_cast<int>(work.right) - margin - pixel_width;
+            y = static_cast<int>(work.top) + margin;
+        } else if (settings.overlay_anchor == kOverlayAnchorBottomLeft) {
+            x = static_cast<int>(work.left) + margin;
+            y = static_cast<int>(work.bottom) - margin - pixel_height;
+        } else if (settings.overlay_anchor == kOverlayAnchorBottomRight) {
+            x = static_cast<int>(work.right) - margin - pixel_width;
+            y = static_cast<int>(work.bottom) - margin - pixel_height;
+        } else {
+            if (overlay_position_is_set(settings)) {
+                x = settings.overlay_x;
+                y = settings.overlay_y;
+            } else {
+                x = static_cast<int>(work.left) + margin;
+                y = static_cast<int>(work.top) + margin;
+            }
+        }
+        x = clamp_x(x);
+        y = clamp_y(y);
+    } else if (dragging_) {
         x = static_cast<int>(work.left);
-        y = pixel_height >= work_height
-                ? static_cast<int>(work.top)
-                : std::clamp(static_cast<int>(window_rect.top), static_cast<int>(work.top),
-                             static_cast<int>(work.bottom) - pixel_height);
+        y = clamp_y(static_cast<int>(window_rect.top));
     } else if (settings.overlay_anchor == kOverlayAnchorTopLeft ||
                settings.overlay_anchor == kOverlayAnchorTopRight) {
         x = static_cast<int>(work.left);
@@ -369,10 +496,7 @@ void Overlay::render()
             y = settings.overlay_y;
         else
             y = static_cast<int>(work.top) + margin;
-        y = pixel_height >= work_height
-                ? static_cast<int>(work.top)
-                : std::clamp(y, static_cast<int>(work.top),
-                             static_cast<int>(work.bottom) - pixel_height);
+        y = clamp_y(y);
     }
 
     HDC screen = GetDC(nullptr);
@@ -398,6 +522,20 @@ void Overlay::render()
 
     HGDIOBJ old_bitmap = SelectObject(memory, dib);
     std::memset(bits, 0, static_cast<size_t>(pixel_width) * pixel_height * 4);
+
+    if (box_mode) {
+        /* Translucent rounded panel behind the text for the compact box mode. */
+        const float box_radius = 8.0f * scale;
+        fill_rounded_rect(static_cast<uint32_t*>(bits), pixel_width, pixel_height,
+                          0.0f, 0.0f, static_cast<float>(pixel_width),
+                          static_cast<float>(pixel_height), box_radius,
+                          210, 216, 226, scaled_alpha(85, opacity));
+        fill_rounded_rect(static_cast<uint32_t*>(bits), pixel_width, pixel_height,
+                          1.0f, 1.0f, static_cast<float>(pixel_width) - 1.0f,
+                          static_cast<float>(pixel_height) - 1.0f,
+                          std::max(0.0f, box_radius - 1.0f),
+                          10, 12, 16, scaled_alpha(190, opacity));
+    }
 
     /* DirectWrite renders grayscale-antialiased glyphs into a black mask DIB;
        each glyph gets a black outline for a Dota netgraph-style legibility
@@ -495,11 +633,10 @@ void Overlay::render()
 
             const COLORREF label_color = paused ? RGB(251, 191, 36) : RGB(240, 244, 248);
             for (const OverlaySegment& segment : segments) {
-                draw_outlined_text(label_font, segment.label, segment.left, pad_y,
+                draw_outlined_text(label_font, segment.label, segment.left, segment.top,
                                    segment.label_width, row_height, DT_LEFT | DT_VCENTER,
                                    label_color, 245);
-                const float value_left = segment.left + segment.label_width + label_gap;
-                draw_outlined_text(value_font, segment.value, value_left, pad_y,
+                draw_outlined_text(value_font, segment.value, segment.value_left, segment.top,
                                    segment.value_slot_width, row_height, DT_RIGHT | DT_VCENTER,
                                    RGB(255, 255, 255), segment.value_alpha);
             }
@@ -534,6 +671,7 @@ void Overlay::render()
     last_paused_ = paused;
     last_opacity_ = settings.overlay_opacity;
     last_scale_ = settings.overlay_scale;
+    last_box_ = settings.overlay_box;
     last_layout_ = layout;
     last_fps_ = show_fps ? fps_value : -1;
     last_hw_ = hw;
@@ -570,7 +708,8 @@ LRESULT Overlay::handle(UINT msg, WPARAM wparam, LPARAM lparam)
 
     case WM_SETCURSOR:
         if (LOWORD(lparam) == HTCLIENT) {
-            SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
+            const bool box = app_ && app_->settings().overlay_box;
+            SetCursor(LoadCursorW(nullptr, box ? IDC_SIZEALL : IDC_SIZENS));
             return TRUE;
         }
         break;
@@ -588,9 +727,11 @@ LRESULT Overlay::handle(UINT msg, WPARAM wparam, LPARAM lparam)
         if (dragging_ && GetCapture() == hwnd_) {
             POINT cursor{};
             GetCursorPos(&cursor);
+            const bool box = app_ && app_->settings().overlay_box;
+            const int dx = box ? cursor.x - drag_start_cursor_.x : 0;
             const int dy = cursor.y - drag_start_cursor_.y;
             SetWindowPos(hwnd_, HWND_TOPMOST,
-                         drag_start_rect_.left, drag_start_rect_.top + dy,
+                         drag_start_rect_.left + dx, drag_start_rect_.top + dy,
                          0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         }
         return 0;

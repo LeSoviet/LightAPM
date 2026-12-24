@@ -37,7 +37,7 @@ Native C++17 / Win32, single portable exe. Runs without admin rights; FPS asks f
 ## Features
 
 - **APM:** keys and clicks with smooth decay; one action per press; injected input ignored.
-- **Customizable overlay:** full-width single row, vertical drag, opacity/size, click-through. Enable and drag-reorder any item: `APM`, CPU/GPU/RAM/VRAM usage, CPU/GPU temp, `FPS`, `Keys`, `Clicks`.
+- **Customizable overlay:** full-width single row or compact box panel, drag, anchor, opacity/size, click-through. Enable and drag-reorder any item: `APM`, CPU/GPU/RAM/VRAM usage, CPU/GPU temp, `FPS`, `Keys`, `Clicks`.
 - **Hardware monitor:** CPU/GPU temperatures + CPU/GPU/RAM/VRAM usage in the Hardware card and overlay. CPU temp uses PawnIO (AMD Zen / Intel) with HWiNFO, LibreHardwareMonitor/OpenHardwareMonitor WMI and ACPI fallbacks; `--` if no source exists.
 - **FPS:** foreground frame rate from ETW present events; first use asks for admin and installs the on-demand **LightAPM FPS** task.
 - **Main window:** APM graph, session totals, Hardware card, Overlay items editor, Records (best peak, CPU/GPU temp avg/max, 7-day chart) and options.
@@ -52,10 +52,10 @@ Get the latest `LightAPM-v*-win64.zip` from [Releases](https://github.com/LightS
 ## Usage
 
 - Run `LightAPM.exe` (`--minimized` tray, `--quit` closes). Closing the window hides it to the tray.
-- Overlay: drag vertically; pick an anchor in the tray or **Anchor** button; tick/drag items in **Overlay items** (or ▲▼, **Reset**).
+- Overlay: drag vertically in bar mode or freely in box mode; toggle **Box overlay** from the main window or tray; pick an anchor in the tray or **Anchor** button; tick/drag items in **Overlay items** (or ▲▼, **Reset**).
 - FPS: accept the admin prompt once; later runs reuse the **LightAPM FPS** task. Tray **Show FPS counter** toggles it.
 - CPU temp: PawnIO installs silently on elevated start or via tray **Install CPU sensor driver (PawnIO)** (UAC); remove it in Settings > Apps.
-- **Click-through** (`Ctrl+Shift+C` or tray) passes mouse input to the game; right-click the overlay opens the main window.
+- **Click-through** (`Ctrl+Shift+C`, the main window button or tray) passes mouse input to the game; right-click the overlay opens the main window.
 - **End session** saves any session with an action; otherwise sessions save after 90 s idle or on quit. **Clear** deletes saved records.
 
 ## Compatibility

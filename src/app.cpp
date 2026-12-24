@@ -630,6 +630,15 @@ void App::set_click_through(bool enabled)
     refresh_ui();
 }
 
+void App::set_overlay_box(bool enabled)
+{
+    settings_.overlay_box = enabled;
+    overlay_.apply_state();
+    save_settings_now();
+    refresh_ui();
+    main_window_.refresh();
+}
+
 void App::set_count_keyboard(bool enabled)
 {
     settings_.count_keyboard = enabled;
@@ -977,6 +986,7 @@ void App::show_tray_menu()
         CMD_OPEN = 100,
         CMD_TOGGLE_OVERLAY,
         CMD_TOGGLE_CLICK_THROUGH,
+        CMD_TOGGLE_OVERLAY_BOX,
         CMD_TOGGLE_FPS,
         CMD_INSTALL_CPU_SENSOR,
         CMD_ANCHOR_TOP_LEFT,
@@ -1000,6 +1010,8 @@ void App::show_tray_menu()
                 CMD_TOGGLE_OVERLAY, L"Show overlay");
     AppendMenuW(menu, MF_STRING | (settings_.overlay_click_through ? MF_CHECKED : 0),
                 CMD_TOGGLE_CLICK_THROUGH, L"Click-through overlay");
+    AppendMenuW(menu, MF_STRING | (settings_.overlay_box ? MF_CHECKED : 0),
+                CMD_TOGGLE_OVERLAY_BOX, L"Box overlay");
     AppendMenuW(menu,
                 MF_STRING | (overlay_item_enabled(settings_.overlay_layout, OverlayItem::Fps)
                                  ? MF_CHECKED : 0),
@@ -1060,6 +1072,9 @@ void App::show_tray_menu()
         break;
     case CMD_TOGGLE_CLICK_THROUGH:
         set_click_through(!settings_.overlay_click_through);
+        break;
+    case CMD_TOGGLE_OVERLAY_BOX:
+        set_overlay_box(!settings_.overlay_box);
         break;
     case CMD_TOGGLE_FPS:
         set_overlay_item_enabled(

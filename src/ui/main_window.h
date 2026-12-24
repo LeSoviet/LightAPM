@@ -19,7 +19,7 @@ class MainWindow {
 public:
     static constexpr const wchar_t* kClassName = L"LightAPM.MainWindow";
     static constexpr int kLogicalWidth = 600;
-    static constexpr int kLogicalHeight = 854;
+    static constexpr int kLogicalHeight = 894;
 
     void create(App* app, HINSTANCE instance);
     void destroy();
@@ -39,12 +39,13 @@ private:
         ID_PAUSE,
         ID_ANCHOR,
         ID_OVERLAY,
+        ID_OVERLAY_BOX,
+        ID_CLICK_THROUGH,
         ID_CLEAR,
         ID_CHECK_KEYBOARD,
         ID_CHECK_MOUSE,
         ID_CHECK_INJECTED,
         ID_CHECK_STARTUP,
-        ID_CHECK_CLICK_THROUGH,
         ID_SLIDER_OPACITY,
         ID_SLIDER_SCALE,
         ID_OVERLAY_RESET,
@@ -70,6 +71,7 @@ private:
         bool session_active = false;
         bool overlay_visible = false;
         bool click_through = false;
+        bool box_overlay = false;
         OverlayLayout overlay_layout{};
         bool startup = false;
         bool count_keyboard = false;
@@ -161,6 +163,8 @@ private:
     RECT rc_pause_{};
     RECT rc_anchor_{};
     RECT rc_overlay_{};
+    RECT rc_overlay_box_{};
+    RECT rc_click_through_{};
     RECT rc_overlay_items_{};
     RECT rc_overlay_reset_{};
     RECT rc_overlay_row_[kOverlayItemCount]{};
@@ -170,7 +174,7 @@ private:
     RECT rc_options_{};
     RECT rc_records_{};
     RECT rc_clear_{};
-    RECT rc_check_[5]{};
+    RECT rc_check_[4]{};
     RECT rc_opacity_track_{};
     RECT rc_scale_track_{};
     RECT rc_opacity_hit_{};

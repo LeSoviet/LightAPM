@@ -409,6 +409,7 @@ static void test_settings_parse_and_clamp()
     CHECK(defaults.ignore_injected);
     CHECK(defaults.overlay_visible);
     CHECK(!defaults.overlay_click_through);
+    CHECK(!defaults.overlay_box);
     CHECK(defaults.overlay_layout == overlay_layout_default());
     CHECK(defaults.overlay_opacity == 85);
     CHECK(defaults.overlay_scale == 100);
@@ -423,6 +424,7 @@ static void test_settings_parse_and_clamp()
         "ignore_injected=false\r\n"
         "overlay_visible=0\r\n"
         "overlay_click_through=1\r\n"
+        "overlay_box=1\r\n"
         "overlay_show_breakdown=0\r\n"
         "overlay_show_fps=1\r\n"
         "overlay_show_hardware=0\r\n"
@@ -438,6 +440,7 @@ static void test_settings_parse_and_clamp()
     CHECK(!parsed.ignore_injected);
     CHECK(!parsed.overlay_visible);
     CHECK(parsed.overlay_click_through);
+    CHECK(parsed.overlay_box);
     /* Legacy flags: FPS carries over, hardware=0 disables hardware items,
        KEYS/CLICKS start disabled in the new per-item layout. */
     CHECK(overlay_item_enabled(parsed.overlay_layout, OverlayItem::Fps));
@@ -482,6 +485,7 @@ static void test_settings_parse_and_clamp()
     CHECK(roundtrip.ignore_injected == full.ignore_injected);
     CHECK(roundtrip.overlay_visible == full.overlay_visible);
     CHECK(roundtrip.overlay_click_through == full.overlay_click_through);
+    CHECK(roundtrip.overlay_box == full.overlay_box);
     CHECK(roundtrip.overlay_layout == full.overlay_layout);
     CHECK(roundtrip.overlay_opacity == full.overlay_opacity);
     CHECK(roundtrip.overlay_scale == full.overlay_scale);

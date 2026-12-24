@@ -79,6 +79,7 @@ public:
     void toggle_pause();
     void toggle_overlay();
     void set_click_through(bool enabled);
+    void set_overlay_box(bool enabled);
     void set_count_keyboard(bool enabled);
     void set_count_mouse(bool enabled);
     void set_ignore_injected(bool enabled);

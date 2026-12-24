@@ -46,6 +46,7 @@ private:
     bool last_paused_ = false;
     int last_opacity_ = -1;
     int last_scale_ = -1;
+    bool last_box_ = false;
     OverlayLayout last_layout_{};
     int last_fps_ = -1;
     HardwareReading last_hw_{};
