@@ -6,6 +6,9 @@
 #endif
 #include <windows.h>
 
+#include "hardware_monitor.h"
+#include "overlay_layout.h"
+
 class App;
 
 // Topmost, layered, borderless overlay drawn with GDI+ into a premultiplied
@@ -43,8 +46,8 @@ private:
     bool last_paused_ = false;
     int last_opacity_ = -1;
     int last_scale_ = -1;
-    bool last_breakdown_ = false;
-    bool last_fps_shown_ = false;
+    OverlayLayout last_layout_{};
     int last_fps_ = -1;
+    HardwareReading last_hw_{};
     int last_dpi_ = -1;
 };

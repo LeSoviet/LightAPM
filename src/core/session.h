@@ -49,6 +49,10 @@ struct RecordsSummary {
     int best_average_apm = 0;
     int best_10s_apm = 0;
     int best_60s_apm = 0;
+    int avg_cpu_temp_deci_c = 0;
+    int max_cpu_temp_deci_c = 0;
+    int avg_gpu_temp_deci_c = 0;
+    int max_gpu_temp_deci_c = 0;
     int64_t total_actions = 0;
     int64_t total_duration_ms = 0;
     std::vector<AppRecord> top_apps;

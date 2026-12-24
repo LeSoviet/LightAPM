@@ -12,6 +12,7 @@
 
 #include "fps_monitor.h"
 #include "fps_task.h"
+#include "pawnio_sensor.h"
 #include "session.h"
 #include "util.h"
 
@@ -150,6 +151,7 @@ bool App::init(HINSTANCE instance, bool start_minimized)
     app_counts_.clear();
     dominant_app_.clear();
     dominant_app_count_ = 0;
+    reset_session_temp_stats();
     last_tick_wall_ms_ = wall_now_ms();
     last_tooltip_ms_ = 0;
     last_ui_refresh_ms_ = 0;
@@ -168,11 +170,14 @@ bool App::init(HINSTANCE instance, bool start_minimized)
     apply_window_theme(main_window_.hwnd(), theme_);
 
     overlay_.create(this, instance_);
+    pawnio_ensure_driver();
+    hardware_ = HardwareReading{};
+    hardware_monitor_start();
 
     /* Resolve the optional FPS feature before showing any window, overlay or
        tray icon: when the saved setting requires the elevated task or a UAC
        relaunch, this instance quits without flashing a window first. */
-    if (settings_.overlay_show_fps) {
+    if (overlay_item_enabled(settings_.overlay_layout, OverlayItem::Fps)) {
         if (fps_monitor_start()) {
             if (!fps_task_matches_current_exe())
                 fps_task_ensure_installed();
@@ -188,7 +193,7 @@ bool App::init(HINSTANCE instance, bool start_minimized)
                     request_quit();
                     return true;
                 }
-                settings_.overlay_show_fps = false;
+                overlay_layout_set_enabled(settings_.overlay_layout, OverlayItem::Fps, false);
                 save_settings_now();
             }
         } else if (!start_minimized_) {
@@ -196,7 +201,7 @@ bool App::init(HINSTANCE instance, bool start_minimized)
             const std::wstring message = fps_start_error_text(error);
             MessageBoxW(main_window_.hwnd(), message.c_str(), L"LightAPM",
                         MB_ICONERROR | MB_OK);
-            settings_.overlay_show_fps = false;
+            overlay_layout_set_enabled(settings_.overlay_layout, OverlayItem::Fps, false);
             save_settings_now();
         }
     }
@@ -215,6 +220,8 @@ bool App::init(HINSTANCE instance, bool start_minimized)
 
 void App::shutdown()
 {
+    hardware_monitor_stop();
+    hardware_ = HardwareReading{};
     fps_monitor_stop();
     fps_available_ = false;
     fps_ = 0;
@@ -246,6 +253,8 @@ void App::request_quit()
 {
     if (quitting_)
         return;
+    hardware_monitor_stop();
+    hardware_ = HardwareReading{};
     fps_monitor_stop();
     fps_available_ = false;
     fps_ = 0;
@@ -328,6 +337,16 @@ SessionRecord App::current_record(const ApmStats& stats) const
     record.average_apm =
         session_archived_average_apm(stats.total_keys, stats.total_clicks, duration_ms);
     record.app = dominant_app_;
+    if (session_cpu_temp_count_ > 0) {
+        record.avg_cpu_temp_deci_c = static_cast<int>(
+            (session_cpu_temp_sum_ + session_cpu_temp_count_ / 2) / session_cpu_temp_count_);
+        record.max_cpu_temp_deci_c = session_cpu_temp_max_;
+    }
+    if (session_gpu_temp_count_ > 0) {
+        record.avg_gpu_temp_deci_c = static_cast<int>(
+            (session_gpu_temp_sum_ + session_gpu_temp_count_ / 2) / session_gpu_temp_count_);
+        record.max_gpu_temp_deci_c = session_gpu_temp_max_;
+    }
     return record;
 }
 
@@ -405,6 +424,37 @@ void App::clear_session_state()
     app_counts_.clear();
     dominant_app_.clear();
     dominant_app_count_ = 0;
+    reset_session_temp_stats();
+}
+
+void App::reset_session_temp_stats()
+{
+    session_cpu_temp_sum_ = 0;
+    session_cpu_temp_count_ = 0;
+    session_cpu_temp_max_ = 0;
+    session_gpu_temp_sum_ = 0;
+    session_gpu_temp_count_ = 0;
+    session_gpu_temp_max_ = 0;
+}
+
+void App::accumulate_session_temps()
+{
+    if (!session_active_ || paused_)
+        return;
+    /* Ignore the long idle tail before the 90 s auto-end so the session
+       average reflects active play, not idle time after the last action. */
+    if (session_now_ms_ - last_action_session_ms_ > 10000)
+        return;
+    if (hardware_.cpu_temp_available && hardware_.cpu_temp_deci_c > 0) {
+        session_cpu_temp_sum_ += hardware_.cpu_temp_deci_c;
+        ++session_cpu_temp_count_;
+        session_cpu_temp_max_ = std::max(session_cpu_temp_max_, hardware_.cpu_temp_deci_c);
+    }
+    if (hardware_.gpu_temp_available && hardware_.gpu_temp_deci_c > 0) {
+        session_gpu_temp_sum_ += hardware_.gpu_temp_deci_c;
+        ++session_gpu_temp_count_;
+        session_gpu_temp_max_ = std::max(session_gpu_temp_max_, hardware_.gpu_temp_deci_c);
+    }
 }
 
 void App::note_app_actions(const std::string& raw_app, int actions)
@@ -476,6 +526,7 @@ void App::tick()
                 app_counts_.clear();
                 dominant_app_.clear();
                 dominant_app_count_ = 0;
+                reset_session_temp_stats();
             }
             int64_t t = session_now_ms_ - (wall - event.time_ms);
             if (t < 0)
@@ -520,6 +571,8 @@ void App::tick()
     if (last_ui_refresh_ms_ == 0 || wall - last_ui_refresh_ms_ >= kUiRefreshIntervalMs) {
         last_ui_refresh_ms_ = wall;
         update_fps();
+        hardware_ = hardware_monitor_read();
+        accumulate_session_temps();
         refresh_ui();
     }
 
@@ -601,10 +654,68 @@ void App::set_ignore_injected(bool enabled)
     refresh_ui();
 }
 
-void App::set_overlay_show_breakdown(bool enabled)
+void App::move_overlay_item(OverlayItem item, int delta)
 {
-    settings_.overlay_show_breakdown = enabled;
+    if (!overlay_layout_move(settings_.overlay_layout, item, delta))
+        return;
     save_settings_now();
+    refresh_ui();
+    main_window_.refresh();
+}
+
+void App::move_overlay_item_to(int from_index, int to_index)
+{
+    if (from_index < 0 || from_index >= kOverlayItemCount || to_index < 0 ||
+        to_index >= kOverlayItemCount || from_index == to_index)
+        return;
+    const OverlayItem item = settings_.overlay_layout.order[static_cast<size_t>(from_index)];
+    if (!overlay_layout_move_to(settings_.overlay_layout, item, to_index))
+        return;
+    save_settings_now();
+    refresh_ui();
+    main_window_.refresh();
+}
+
+void App::reset_overlay_layout()
+{
+    const bool keep_fps = overlay_item_enabled(settings_.overlay_layout, OverlayItem::Fps);
+    settings_.overlay_layout = overlay_layout_default();
+    if (keep_fps) {
+        overlay_layout_set_enabled(settings_.overlay_layout, OverlayItem::Fps, true);
+    } else if (fps_monitor_active()) {
+        fps_monitor_stop();
+        fps_available_ = false;
+        fps_ = 0;
+    }
+    save_settings_now();
+    refresh_ui();
+    main_window_.refresh();
+}
+
+void App::install_cpu_sensor_driver()
+{
+    if (!pawnio_cpu_supported()) {
+        MessageBoxW(main_window_.hwnd(),
+                    L"This processor does not have a supported PawnIO CPU temperature sensor "
+                    L"(AMD Zen and Intel are supported).",
+                    L"LightAPM - CPU sensor", MB_ICONINFORMATION | MB_OK);
+        return;
+    }
+    if (pawnio_driver_ready()) {
+        return;
+    }
+    std::wstring error;
+    if (pawnio_install_driver(&error)) {
+        MessageBoxW(main_window_.hwnd(),
+                    L"The PawnIO CPU sensor driver was installed. CPU temperature will appear "
+                    L"in a few seconds.",
+                    L"LightAPM - CPU sensor", MB_ICONINFORMATION | MB_OK);
+    } else {
+        const std::wstring message =
+            error.empty() ? L"PawnIO could not be installed." : error;
+        MessageBoxW(main_window_.hwnd(), message.c_str(), L"LightAPM - CPU sensor",
+                    MB_ICONWARNING | MB_OK);
+    }
     refresh_ui();
 }
 
@@ -652,50 +763,61 @@ bool App::confirm_relaunch_as_admin()
     return false;
 }
 
-void App::set_overlay_show_fps(bool enabled)
+void App::set_overlay_item_enabled(OverlayItem item, bool enabled)
 {
-    if (!enabled) {
-        if (settings_.overlay_show_fps || fps_monitor_active()) {
-            settings_.overlay_show_fps = false;
-            fps_monitor_stop();
-            fps_available_ = false;
-            fps_ = 0;
-            save_settings_now();
+    if (item == OverlayItem::Fps) {
+        if (!enabled) {
+            if (overlay_item_enabled(settings_.overlay_layout, OverlayItem::Fps) ||
+                fps_monitor_active()) {
+                overlay_layout_set_enabled(settings_.overlay_layout, OverlayItem::Fps, false);
+                fps_monitor_stop();
+                fps_available_ = false;
+                fps_ = 0;
+                save_settings_now();
+                refresh_ui();
+                main_window_.refresh();
+            }
+            return;
+        }
+        if (overlay_item_enabled(settings_.overlay_layout, OverlayItem::Fps) &&
+            fps_monitor_active()) {
             refresh_ui();
+            return;
         }
-        return;
-    }
-    if (settings_.overlay_show_fps && fps_monitor_active()) {
+        overlay_layout_set_enabled(settings_.overlay_layout, OverlayItem::Fps, true);
+        save_settings_now();
+        if (fps_monitor_start()) {
+            if (!fps_task_matches_current_exe())
+                fps_task_ensure_installed();
+            refresh_ui();
+            main_window_.refresh();
+            return;
+        }
+        const DWORD error = fps_monitor_last_error();
+        if (error == ERROR_ACCESS_DENIED) {
+            if (fps_task_matches_current_exe() && fps_task_run()) {
+                request_quit();
+                return;
+            }
+            if (confirm_relaunch_as_admin()) {
+                request_quit();
+                return;
+            }
+        } else {
+            const std::wstring message = fps_start_error_text(error);
+            MessageBoxW(main_window_.hwnd(), message.c_str(), L"LightAPM", MB_ICONERROR | MB_OK);
+        }
+        overlay_layout_set_enabled(settings_.overlay_layout, OverlayItem::Fps, false);
+        save_settings_now();
         refresh_ui();
+        main_window_.refresh();
         return;
     }
 
-    settings_.overlay_show_fps = true;
-    save_settings_now();
-    if (fps_monitor_start()) {
-        if (!fps_task_matches_current_exe())
-            fps_task_ensure_installed();
-        refresh_ui();
-        return;
-    }
-
-    const DWORD error = fps_monitor_last_error();
-    if (error == ERROR_ACCESS_DENIED) {
-        if (fps_task_matches_current_exe() && fps_task_run()) {
-            request_quit();
-            return;
-        }
-        if (confirm_relaunch_as_admin()) {
-            request_quit();
-            return;
-        }
-    } else {
-        const std::wstring message = fps_start_error_text(error);
-        MessageBoxW(main_window_.hwnd(), message.c_str(), L"LightAPM", MB_ICONERROR | MB_OK);
-    }
-    settings_.overlay_show_fps = false;
+    overlay_layout_set_enabled(settings_.overlay_layout, item, enabled);
     save_settings_now();
     refresh_ui();
+    main_window_.refresh();
 }
 
 void App::set_startup(bool enabled)
@@ -856,6 +978,7 @@ void App::show_tray_menu()
         CMD_TOGGLE_OVERLAY,
         CMD_TOGGLE_CLICK_THROUGH,
         CMD_TOGGLE_FPS,
+        CMD_INSTALL_CPU_SENSOR,
         CMD_ANCHOR_TOP_LEFT,
         CMD_ANCHOR_TOP_RIGHT,
         CMD_ANCHOR_BOTTOM_LEFT,
@@ -877,8 +1000,17 @@ void App::show_tray_menu()
                 CMD_TOGGLE_OVERLAY, L"Show overlay");
     AppendMenuW(menu, MF_STRING | (settings_.overlay_click_through ? MF_CHECKED : 0),
                 CMD_TOGGLE_CLICK_THROUGH, L"Click-through overlay");
-    AppendMenuW(menu, MF_STRING | (settings_.overlay_show_fps ? MF_CHECKED : 0),
+    AppendMenuW(menu,
+                MF_STRING | (overlay_item_enabled(settings_.overlay_layout, OverlayItem::Fps)
+                                 ? MF_CHECKED : 0),
                 CMD_TOGGLE_FPS, L"Show FPS counter");
+    if (pawnio_driver_ready()) {
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, CMD_INSTALL_CPU_SENSOR,
+                    L"CPU sensor driver (PawnIO) installed");
+    } else {
+        AppendMenuW(menu, MF_STRING, CMD_INSTALL_CPU_SENSOR,
+                    L"Install CPU sensor driver (PawnIO)");
+    }
 
     HMENU anchor_menu = CreatePopupMenu();
     if (anchor_menu) {
@@ -930,7 +1062,12 @@ void App::show_tray_menu()
         set_click_through(!settings_.overlay_click_through);
         break;
     case CMD_TOGGLE_FPS:
-        set_overlay_show_fps(!settings_.overlay_show_fps);
+        set_overlay_item_enabled(
+            OverlayItem::Fps,
+            !overlay_item_enabled(settings_.overlay_layout, OverlayItem::Fps));
+        break;
+    case CMD_INSTALL_CPU_SENSOR:
+        install_cpu_sensor_driver();
         break;
     case CMD_ANCHOR_TOP_LEFT:
         set_overlay_anchor(kOverlayAnchorTopLeft);

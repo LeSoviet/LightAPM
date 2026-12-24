@@ -62,3 +62,14 @@ std::wstring format_local_datetime(int64_t unix_seconds)
                        two(tm_value.tm_hour) + L":" + two(tm_value.tm_min);
     return out;
 }
+
+std::wstring format_temperature(int deci_celsius)
+{
+    const int celsius = deci_celsius >= 0 ? (deci_celsius + 5) / 10 : (deci_celsius - 5) / 10;
+    return std::to_wstring(celsius) + L"\u00B0C";
+}
+
+std::wstring format_percent(int percent)
+{
+    return std::to_wstring(percent) + L"%";
+}

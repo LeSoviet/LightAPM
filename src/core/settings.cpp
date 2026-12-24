@@ -110,6 +110,11 @@ AppSettings settings_from_text(const std::string& text)
 {
     AppSettings settings;
     bool anchor_seen = false;
+    bool overlay_items_seen = false;
+    bool legacy_fps = false;
+    bool legacy_fps_seen = false;
+    bool legacy_hardware = true;
+    bool legacy_hardware_seen = false;
 
     for (const std::string& raw_line : split_lines(text)) {
         const std::string line = trim(raw_line);
@@ -140,12 +145,21 @@ AppSettings settings_from_text(const std::string& text)
         } else if (key == "overlay_click_through") {
             if (parse_bool(value, flag))
                 settings.overlay_click_through = flag;
+        } else if (key == "overlay_items") {
+            settings.overlay_layout = overlay_layout_from_text(value);
+            overlay_items_seen = true;
         } else if (key == "overlay_show_breakdown") {
-            if (parse_bool(value, flag))
-                settings.overlay_show_breakdown = flag;
+            /* Legacy: KEYS/CLICKS are now individual overlay items. */
         } else if (key == "overlay_show_fps") {
-            if (parse_bool(value, flag))
-                settings.overlay_show_fps = flag;
+            if (parse_bool(value, flag)) {
+                legacy_fps = flag;
+                legacy_fps_seen = true;
+            }
+        } else if (key == "overlay_show_hardware") {
+            if (parse_bool(value, flag)) {
+                legacy_hardware = flag;
+                legacy_hardware_seen = true;
+            }
         } else if (key == "overlay_opacity") {
             if (parse_int(value, number))
                 settings.overlay_opacity = number;
@@ -171,6 +185,20 @@ AppSettings settings_from_text(const std::string& text)
     if (!anchor_seen)
         settings.overlay_anchor = overlay_position_is_set(settings) ? kOverlayAnchorFree
                                                                   : kOverlayAnchorTopRight;
+    if (!overlay_items_seen) {
+        /* Files written before overlay_items used three aggregate flags: keep
+           the FPS choice and an explicit hardware-off choice; KEYS/CLICKS are
+           now individual items and start disabled in the default layout. */
+        settings.overlay_layout = overlay_layout_default();
+        if (legacy_fps_seen && legacy_fps)
+            overlay_layout_set_enabled(settings.overlay_layout, OverlayItem::Fps, true);
+        if (legacy_hardware_seen && !legacy_hardware) {
+            for (OverlayItem item : { OverlayItem::CpuUsage, OverlayItem::GpuUsage,
+                                      OverlayItem::RamUsage, OverlayItem::VramUsage,
+                                      OverlayItem::CpuTemp, OverlayItem::GpuTemp })
+                overlay_layout_set_enabled(settings.overlay_layout, item, false);
+        }
+    }
     settings_clamp(settings);
     return settings;
 }
@@ -190,10 +218,8 @@ std::string settings_to_text(const AppSettings& settings)
     out += flag(settings.overlay_visible);
     out += "\noverlay_click_through=";
     out += flag(settings.overlay_click_through);
-    out += "\noverlay_show_breakdown=";
-    out += flag(settings.overlay_show_breakdown);
-    out += "\noverlay_show_fps=";
-    out += flag(settings.overlay_show_fps);
+    out += "\noverlay_items=";
+    out += overlay_layout_to_text(settings.overlay_layout);
     out += "\noverlay_opacity=";
     out += std::to_string(settings.overlay_opacity);
     out += "\noverlay_scale=";
@@ -223,7 +249,7 @@ bool history_line_parse(const std::string& line, SessionRecord& out)
         parts.push_back(line.substr(start, comma - start));
         start = comma + 1;
     }
-    if (parts.size() < 6 || parts.size() > 9)
+    if (parts.size() < 6 || parts.size() > 13)
         return false;
 
     int64_t values[6] = {};
@@ -238,11 +264,22 @@ bool history_line_parse(const std::string& line, SessionRecord& out)
     if (parts.size() >= 9 && !parse_int64(parts[8], sustained60))
         return false;
 
+    int64_t temps[4] = {};
+    for (size_t i = 0; i < 4; ++i) {
+        const size_t field = 9 + i;
+        if (parts.size() > field && !parse_int64(parts[field], temps[i]))
+            return false;
+    }
+
     const int64_t max_int = std::numeric_limits<int>::max();
     if (values[0] < 0 || values[1] < 0 || values[2] < 0 || values[3] < 0 ||
         values[4] < 0 || values[4] > max_int || values[5] < 0 || values[5] > max_int ||
         sustained10 < 0 || sustained10 > max_int || sustained60 < 0 || sustained60 > max_int)
         return false;
+    for (int64_t temp : temps) {
+        if (temp < 0 || temp > 1500)
+            return false;
+    }
 
     out.start_unix = values[0];
     out.duration_ms = values[1];
@@ -253,6 +290,10 @@ bool history_line_parse(const std::string& line, SessionRecord& out)
     out.app = parts.size() >= 7 ? sanitize_app_name(parts[6]) : std::string();
     out.peak_10s_apm = static_cast<int>(sustained10);
     out.peak_60s_apm = static_cast<int>(sustained60);
+    out.avg_cpu_temp_deci_c = static_cast<int>(temps[0]);
+    out.max_cpu_temp_deci_c = static_cast<int>(temps[1]);
+    out.avg_gpu_temp_deci_c = static_cast<int>(temps[2]);
+    out.max_gpu_temp_deci_c = static_cast<int>(temps[3]);
     return true;
 }
 
@@ -266,7 +307,11 @@ std::string history_line_format(const SessionRecord& record)
            std::to_string(record.average_apm) + "," +
            sanitize_app_name(record.app) + "," +
            std::to_string(record.peak_10s_apm) + "," +
-           std::to_string(record.peak_60s_apm);
+           std::to_string(record.peak_60s_apm) + "," +
+           std::to_string(record.avg_cpu_temp_deci_c) + "," +
+           std::to_string(record.max_cpu_temp_deci_c) + "," +
+           std::to_string(record.avg_gpu_temp_deci_c) + "," +
+           std::to_string(record.max_gpu_temp_deci_c);
 }
 
 std::vector<SessionRecord> history_from_text(const std::string& text)

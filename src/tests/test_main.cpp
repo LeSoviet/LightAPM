@@ -7,6 +7,7 @@
 #include "format.h"
 #include "fps_ring.h"
 #include "input_filter.h"
+#include "sensors.h"
 #include "session.h"
 #include "settings.h"
 
@@ -293,6 +294,111 @@ static void test_format_helpers()
     CHECK(format_duration(3599999) == L"59:59");
     CHECK(format_duration(3600000) == L"1:00:00");
     CHECK(format_duration(3723000) == L"1:02:03");
+
+    CHECK(format_temperature(0) == L"0\u00B0C");
+    CHECK(format_temperature(450) == L"45\u00B0C");
+    CHECK(format_temperature(455) == L"46\u00B0C");
+    CHECK(format_temperature(1000) == L"100\u00B0C");
+    CHECK(format_percent(0) == L"0%");
+    CHECK(format_percent(87) == L"87%");
+    CHECK(format_percent(100) == L"100%");
+}
+
+static void test_sensor_logic()
+{
+    CHECK(cpu_usage_from_deltas(0, 0) == -1);
+    CHECK(cpu_usage_from_deltas(0, 100) == 100);
+    CHECK(cpu_usage_from_deltas(100, 100) == 0);
+    CHECK(cpu_usage_from_deltas(50, 100) == 50);
+    CHECK(cpu_usage_from_deltas(75, 100) == 25);
+    CHECK(cpu_usage_from_deltas(150, 100) == 0);
+    CHECK(cpu_usage_from_deltas(90, 100) == 10);
+
+    CHECK(!temperature_plausible(0));
+    CHECK(temperature_plausible(1));
+    CHECK(temperature_plausible(450));
+    CHECK(temperature_plausible(1500));
+    CHECK(!temperature_plausible(1501));
+    CHECK(!temperature_plausible(-10));
+
+    CHECK(cpu_temp_sensor_score("CPU (Tctl/Tdie)", "CPU [#0]: AMD Ryzen") == 100);
+    CHECK(cpu_temp_sensor_score("CPU Package", "CPU [#0]: Intel") == 95);
+    CHECK(cpu_temp_sensor_score("CPU CCD1 (Tdie)", "CPU [#0]: AMD Ryzen") == 85);
+    CHECK(cpu_temp_sensor_score("CPU Core #1", "CPU [#0]: Intel") == 60);
+    CHECK(cpu_temp_sensor_score("Core (Tctl/Tdie)", "/amdcpu/0") == 100);
+    CHECK(cpu_temp_sensor_score("Core Max", "/intelcpu/0") == 65);
+    CHECK(cpu_temp_sensor_score("CPU Package", "AMD Ryzen 5 3600") == 95);
+    CHECK(cpu_temp_sensor_score("Temperature", "CPU [#0]: Intel") == 40);
+    CHECK(cpu_temp_sensor_score("GPU Temperature", "GPU [#0]: AMD Radeon") == 0);
+    CHECK(cpu_temp_sensor_score("GPU Hot Spot", "CPU [#0]: AMD Ryzen") == 0);
+    CHECK(cpu_temp_sensor_score("Temperature", "System") == 0);
+    CHECK(cpu_temp_sensor_score("CPU Package", "GPU [#0]: NVIDIA") == 0);
+    CHECK(cpu_temp_sensor_score("GPU Hot Spot", "/gpu-amd/0") == 0);
+}
+
+static void test_overlay_layout()
+{
+    const OverlayLayout defaults = overlay_layout_default();
+    CHECK(defaults.order[0] == OverlayItem::Apm);
+    CHECK(defaults.order[1] == OverlayItem::CpuUsage);
+    CHECK(defaults.order[2] == OverlayItem::GpuUsage);
+    CHECK(defaults.order[3] == OverlayItem::RamUsage);
+    CHECK(defaults.order[4] == OverlayItem::VramUsage);
+    CHECK(defaults.order[5] == OverlayItem::CpuTemp);
+    CHECK(defaults.order[6] == OverlayItem::GpuTemp);
+    CHECK(defaults.order[7] == OverlayItem::Fps);
+    CHECK(defaults.order[8] == OverlayItem::Keys);
+    CHECK(defaults.order[9] == OverlayItem::Clicks);
+    CHECK(overlay_item_enabled(defaults, OverlayItem::Apm));
+    CHECK(overlay_item_enabled(defaults, OverlayItem::CpuUsage));
+    CHECK(overlay_item_enabled(defaults, OverlayItem::GpuUsage));
+    CHECK(overlay_item_enabled(defaults, OverlayItem::RamUsage));
+    CHECK(overlay_item_enabled(defaults, OverlayItem::VramUsage));
+    CHECK(overlay_item_enabled(defaults, OverlayItem::CpuTemp));
+    CHECK(overlay_item_enabled(defaults, OverlayItem::GpuTemp));
+    CHECK(!overlay_item_enabled(defaults, OverlayItem::Fps));
+    CHECK(!overlay_item_enabled(defaults, OverlayItem::Keys));
+    CHECK(!overlay_item_enabled(defaults, OverlayItem::Clicks));
+    CHECK(overlay_layout_has_enabled(defaults));
+
+    OverlayLayout moved = defaults;
+    CHECK(overlay_layout_move(moved, OverlayItem::CpuUsage, -1));
+    CHECK(moved.order[0] == OverlayItem::CpuUsage);
+    CHECK(moved.order[1] == OverlayItem::Apm);
+    CHECK(!overlay_layout_move(moved, OverlayItem::CpuUsage, -1));
+    CHECK(!overlay_layout_move(moved, OverlayItem::Clicks, 1));
+    OverlayLayout moved_to = defaults;
+    CHECK(overlay_layout_move_to(moved_to, OverlayItem::Apm, 3));
+    CHECK(moved_to.order[0] == OverlayItem::CpuUsage);
+    CHECK(moved_to.order[1] == OverlayItem::GpuUsage);
+    CHECK(moved_to.order[2] == OverlayItem::RamUsage);
+    CHECK(moved_to.order[3] == OverlayItem::Apm);
+    CHECK(!overlay_layout_move_to(moved_to, OverlayItem::Apm, 3));
+    CHECK(!overlay_layout_move_to(moved_to, OverlayItem::Apm, -1));
+    CHECK(!overlay_layout_move_to(moved_to, OverlayItem::Apm, kOverlayItemCount));
+    CHECK(overlay_layout_move_to(moved_to, OverlayItem::VramUsage, 6));
+    CHECK(moved_to.order[6] == OverlayItem::VramUsage);
+    overlay_layout_set_enabled(moved, OverlayItem::VramUsage, false);
+    CHECK(!overlay_item_enabled(moved, OverlayItem::VramUsage));
+
+    const std::string text = overlay_layout_to_text(moved);
+    const OverlayLayout parsed = overlay_layout_from_text(text);
+    CHECK(parsed == moved);
+
+    const OverlayLayout tolerant = overlay_layout_from_text("fps+, bogus+, apm-, fps-, cpu_temp+");
+    CHECK(tolerant.order[0] == OverlayItem::Fps);
+    CHECK(overlay_item_enabled(tolerant, OverlayItem::Fps)); // duplicate ignored
+    CHECK(tolerant.order[1] == OverlayItem::Apm);
+    CHECK(!overlay_item_enabled(tolerant, OverlayItem::Apm));
+    CHECK(tolerant.order[2] == OverlayItem::CpuTemp);
+    CHECK(overlay_item_enabled(tolerant, OverlayItem::CpuTemp));
+    CHECK(!overlay_item_enabled(tolerant, OverlayItem::GpuTemp));
+    CHECK(overlay_layout_from_text("") == defaults);
+    CHECK(overlay_layout_from_text("nonsense") == defaults);
+
+    OverlayLayout none = defaults;
+    none.enabled.fill(false);
+    CHECK(!overlay_layout_has_enabled(none));
 }
 
 static void test_settings_parse_and_clamp()
@@ -303,8 +409,7 @@ static void test_settings_parse_and_clamp()
     CHECK(defaults.ignore_injected);
     CHECK(defaults.overlay_visible);
     CHECK(!defaults.overlay_click_through);
-    CHECK(defaults.overlay_show_breakdown);
-    CHECK(!defaults.overlay_show_fps);
+    CHECK(defaults.overlay_layout == overlay_layout_default());
     CHECK(defaults.overlay_opacity == 85);
     CHECK(defaults.overlay_scale == 100);
     CHECK(defaults.overlay_anchor == kOverlayAnchorTopRight);
@@ -320,6 +425,7 @@ static void test_settings_parse_and_clamp()
         "overlay_click_through=1\r\n"
         "overlay_show_breakdown=0\r\n"
         "overlay_show_fps=1\r\n"
+        "overlay_show_hardware=0\r\n"
         "overlay_opacity=5\r\n"
         "overlay_scale=999\r\n"
         "overlay_anchor=7\r\n"
@@ -332,8 +438,18 @@ static void test_settings_parse_and_clamp()
     CHECK(!parsed.ignore_injected);
     CHECK(!parsed.overlay_visible);
     CHECK(parsed.overlay_click_through);
-    CHECK(!parsed.overlay_show_breakdown);
-    CHECK(parsed.overlay_show_fps);
+    /* Legacy flags: FPS carries over, hardware=0 disables hardware items,
+       KEYS/CLICKS start disabled in the new per-item layout. */
+    CHECK(overlay_item_enabled(parsed.overlay_layout, OverlayItem::Fps));
+    CHECK(!overlay_item_enabled(parsed.overlay_layout, OverlayItem::CpuUsage));
+    CHECK(!overlay_item_enabled(parsed.overlay_layout, OverlayItem::GpuUsage));
+    CHECK(!overlay_item_enabled(parsed.overlay_layout, OverlayItem::RamUsage));
+    CHECK(!overlay_item_enabled(parsed.overlay_layout, OverlayItem::VramUsage));
+    CHECK(!overlay_item_enabled(parsed.overlay_layout, OverlayItem::CpuTemp));
+    CHECK(!overlay_item_enabled(parsed.overlay_layout, OverlayItem::GpuTemp));
+    CHECK(overlay_item_enabled(parsed.overlay_layout, OverlayItem::Apm));
+    CHECK(!overlay_item_enabled(parsed.overlay_layout, OverlayItem::Keys));
+    CHECK(!overlay_item_enabled(parsed.overlay_layout, OverlayItem::Clicks));
     CHECK(parsed.overlay_opacity == kOverlayOpacityMin);
     CHECK(parsed.overlay_scale == kOverlayScaleMax);
     CHECK(parsed.overlay_anchor == kOverlayAnchorBottomRight);
@@ -366,8 +482,7 @@ static void test_settings_parse_and_clamp()
     CHECK(roundtrip.ignore_injected == full.ignore_injected);
     CHECK(roundtrip.overlay_visible == full.overlay_visible);
     CHECK(roundtrip.overlay_click_through == full.overlay_click_through);
-    CHECK(roundtrip.overlay_show_breakdown == full.overlay_show_breakdown);
-    CHECK(roundtrip.overlay_show_fps == full.overlay_show_fps);
+    CHECK(roundtrip.overlay_layout == full.overlay_layout);
     CHECK(roundtrip.overlay_opacity == full.overlay_opacity);
     CHECK(roundtrip.overlay_scale == full.overlay_scale);
     CHECK(roundtrip.overlay_anchor == full.overlay_anchor);
@@ -381,19 +496,41 @@ static void test_settings_parse_and_clamp()
     AppSettings anchored_roundtrip = settings_from_text(settings_to_text(anchored));
     CHECK(anchored_roundtrip.overlay_anchor == kOverlayAnchorBottomLeft);
     CHECK(!overlay_position_is_set(anchored_roundtrip));
+
+    const std::string custom =
+        "overlay_items=fps+,gpu_temp+,apm-,cpu_usage-,vram_usage+,keys+,clicks-\n";
+    AppSettings custom_settings = settings_from_text(custom);
+    CHECK(custom_settings.overlay_layout.order[0] == OverlayItem::Fps);
+    CHECK(custom_settings.overlay_layout.order[1] == OverlayItem::GpuTemp);
+    CHECK(custom_settings.overlay_layout.order[2] == OverlayItem::Apm);
+    CHECK(overlay_item_enabled(custom_settings.overlay_layout, OverlayItem::Fps));
+    CHECK(overlay_item_enabled(custom_settings.overlay_layout, OverlayItem::GpuTemp));
+    CHECK(overlay_item_enabled(custom_settings.overlay_layout, OverlayItem::VramUsage));
+    CHECK(overlay_item_enabled(custom_settings.overlay_layout, OverlayItem::Keys));
+    CHECK(!overlay_item_enabled(custom_settings.overlay_layout, OverlayItem::Apm));
+    CHECK(!overlay_item_enabled(custom_settings.overlay_layout, OverlayItem::Clicks));
+    CHECK(custom_settings.overlay_layout.order[6] == OverlayItem::Clicks);
+    CHECK(custom_settings.overlay_layout.order[7] == OverlayItem::GpuUsage);
+    CHECK(custom_settings.overlay_layout.order[9] == OverlayItem::CpuTemp);
+    CHECK(!overlay_item_enabled(custom_settings.overlay_layout, OverlayItem::CpuTemp));
+    AppSettings custom_roundtrip = settings_from_text(settings_to_text(custom_settings));
+    CHECK(custom_roundtrip.overlay_layout == custom_settings.overlay_layout);
 }
 
 static void test_history_text()
 {
     SessionRecord record;
     CHECK(!history_line_parse("1,2,3", record));
-    CHECK(!history_line_parse("1,2,3,4,5,6,7,8,9,10", record));
+    CHECK(!history_line_parse("1,2,3,4,5,6,7,8,9,10,11,12,13,14", record));
     CHECK(!history_line_parse("1,2,-3,4,5,6", record));
     CHECK(!history_line_parse("1,2,3,4,5,x", record));
     CHECK(!history_line_parse("1,2,3,4,5,6x", record));
     CHECK(!history_line_parse("1,2,3,4,5,6,app,-1", record));
     CHECK(!history_line_parse("1,2,3,4,5,6,app,10,-1", record));
     CHECK(!history_line_parse("1,2,3,4,5,6,app,10,x", record));
+    CHECK(!history_line_parse("1,2,3,4,5,6,app,10,9,1501", record));
+    CHECK(!history_line_parse("1,2,3,4,5,6,app,10,9,455,-1", record));
+    CHECK(!history_line_parse("1,2,3,4,5,6,app,10,9,455,712,x", record));
 
     SessionRecord old_row;
     CHECK(history_line_parse("1790000000,185000,1234,567,145,62", old_row));
@@ -401,6 +538,10 @@ static void test_history_text()
     CHECK(old_row.app.empty());
     CHECK(old_row.peak_10s_apm == 0);
     CHECK(old_row.peak_60s_apm == 0);
+    CHECK(old_row.avg_cpu_temp_deci_c == 0);
+    CHECK(old_row.max_cpu_temp_deci_c == 0);
+    CHECK(old_row.avg_gpu_temp_deci_c == 0);
+    CHECK(old_row.max_gpu_temp_deci_c == 0);
 
     SessionRecord app_row;
     CHECK(history_line_parse("1790000000,185000,1234,567,145,62,dota2.exe", app_row));
@@ -412,6 +553,16 @@ static void test_history_text()
     CHECK(history_line_parse("1790000000,185000,1234,567,145,62,dota2.exe,133", sustained_row));
     CHECK(sustained_row.peak_10s_apm == 133);
     CHECK(sustained_row.peak_60s_apm == 0);
+    CHECK(sustained_row.avg_cpu_temp_deci_c == 0);
+
+    SessionRecord temp_row;
+    CHECK(history_line_parse(
+        "1790000000,185000,1234,567,145,62,dota2.exe,133,70,455,712,430,650",
+        temp_row));
+    CHECK(temp_row.avg_cpu_temp_deci_c == 455);
+    CHECK(temp_row.max_cpu_temp_deci_c == 712);
+    CHECK(temp_row.avg_gpu_temp_deci_c == 430);
+    CHECK(temp_row.max_gpu_temp_deci_c == 650);
 
     SessionRecord valid;
     valid.start_unix = 1790000000;
@@ -423,9 +574,13 @@ static void test_history_text()
     valid.app = "dota2.exe";
     valid.peak_10s_apm = 120;
     valid.peak_60s_apm = 80;
+    valid.avg_cpu_temp_deci_c = 455;
+    valid.max_cpu_temp_deci_c = 712;
+    valid.avg_gpu_temp_deci_c = 430;
+    valid.max_gpu_temp_deci_c = 650;
 
     const std::string line = history_line_format(valid);
-    CHECK(line == "1790000000,185000,1234,567,145,62,dota2.exe,120,80");
+    CHECK(line == "1790000000,185000,1234,567,145,62,dota2.exe,120,80,455,712,430,650");
     SessionRecord parsed;
     CHECK(history_line_parse(line, parsed));
     CHECK(parsed.start_unix == valid.start_unix);
@@ -437,14 +592,19 @@ static void test_history_text()
     CHECK(parsed.app == valid.app);
     CHECK(parsed.peak_10s_apm == valid.peak_10s_apm);
     CHECK(parsed.peak_60s_apm == valid.peak_60s_apm);
+    CHECK(parsed.avg_cpu_temp_deci_c == valid.avg_cpu_temp_deci_c);
+    CHECK(parsed.max_cpu_temp_deci_c == valid.max_cpu_temp_deci_c);
+    CHECK(parsed.avg_gpu_temp_deci_c == valid.avg_gpu_temp_deci_c);
+    CHECK(parsed.max_gpu_temp_deci_c == valid.max_gpu_temp_deci_c);
 
     SessionRecord dirty = valid;
     dirty.app = "C:\\Games\\a,b\nc.exe";
     const std::string dirty_line = history_line_format(dirty);
-    CHECK(dirty_line == "1790000000,185000,1234,567,145,62,a_b_c.exe,120,80");
+    CHECK(dirty_line == "1790000000,185000,1234,567,145,62,a_b_c.exe,120,80,455,712,430,650");
     SessionRecord dirty_parsed;
     CHECK(history_line_parse(dirty_line, dirty_parsed));
     CHECK(dirty_parsed.app == "a_b_c.exe");
+    CHECK(dirty_parsed.max_cpu_temp_deci_c == 712);
 
     std::string text = "1790000000,185000,1234,567,145,62\n" +
                        history_line_format(valid) + "\n";
@@ -557,6 +717,10 @@ static void test_records_summary()
     history[0].peak_10s_apm = 220;
     history[0].peak_60s_apm = 110;
     history[0].app = "dota2.exe";
+    history[0].avg_cpu_temp_deci_c = 500;
+    history[0].max_cpu_temp_deci_c = 650;
+    history[0].avg_gpu_temp_deci_c = 400;
+    history[0].max_gpu_temp_deci_c = 500;
 
     history[1].start_unix = now_unix - 86400;
     history[1].duration_ms = 20000;
@@ -565,6 +729,10 @@ static void test_records_summary()
     history[1].peak_apm = 250;
     history[1].average_apm = 100;
     history[1].app = "dota2.exe";
+    history[1].avg_cpu_temp_deci_c = 600;
+    history[1].max_cpu_temp_deci_c = 800;
+    history[1].avg_gpu_temp_deci_c = 450;
+    history[1].max_gpu_temp_deci_c = 520;
 
     history[2].start_unix = now_unix - 3 * 86400;
     history[2].duration_ms = 15000;
@@ -585,6 +753,10 @@ static void test_records_summary()
     history[3].peak_10s_apm = 90;
     history[3].peak_60s_apm = 40;
     history[3].app = "old.exe";
+    history[3].avg_cpu_temp_deci_c = 400;
+    history[3].max_cpu_temp_deci_c = 500;
+    history[3].avg_gpu_temp_deci_c = 350;
+    history[3].max_gpu_temp_deci_c = 400;
 
     RecordsSummary summary = records_summarize(history, now_unix, 2);
     CHECK(summary.has_sessions);
@@ -595,6 +767,10 @@ static void test_records_summary()
     CHECK(summary.best_average_apm == 120);
     CHECK(summary.best_10s_apm == 220);
     CHECK(summary.best_60s_apm == 110);
+    CHECK(summary.avg_cpu_temp_deci_c == 500);
+    CHECK(summary.max_cpu_temp_deci_c == 800);
+    CHECK(summary.avg_gpu_temp_deci_c == 400);
+    CHECK(summary.max_gpu_temp_deci_c == 520);
     CHECK(summary.total_actions == 220);
     CHECK(summary.total_duration_ms == 75000);
     CHECK(summary.top_apps.size() == 2);
@@ -677,6 +853,8 @@ int main()
     test_engine_reset();
     test_key_edge_filter();
     test_format_helpers();
+    test_sensor_logic();
+    test_overlay_layout();
     test_settings_parse_and_clamp();
     test_history_text();
     test_session_rules();

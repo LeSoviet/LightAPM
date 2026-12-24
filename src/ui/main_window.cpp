@@ -95,18 +95,31 @@ bool MainWindow::DrawState::operator==(const DrawState& other) const
 {
     return std::tie(apm, keys_window, clicks_window, peak, average, total_keys, total_clicks,
                     elapsed_s, sample_count, sample_front, sample_back, paused, session_active,
-                    overlay_visible, click_through, breakdown, show_fps, startup, count_keyboard,
+                    overlay_visible, click_through, overlay_layout, startup, count_keyboard,
                     count_mouse, ignore_injected, opacity, scale, anchor, dark, accent,
                     history_size, history_best_peak, history_newest_start,
-                    history_newest_duration, today_key) ==
+                    history_newest_duration, today_key, records_avg_cpu_temp,
+                    records_max_cpu_temp, records_avg_gpu_temp, records_max_gpu_temp,
+                    hw_cpu_temp_available, hw_cpu_temp_deci_c,
+                    hw_gpu_temp_available, hw_gpu_temp_deci_c, hw_cpu_usage_available,
+                    hw_cpu_usage, hw_gpu_usage_available, hw_gpu_usage, hw_ram_usage_available,
+                    hw_ram_usage, hw_vram_usage_available, hw_vram_usage) ==
            std::tie(other.apm, other.keys_window, other.clicks_window, other.peak, other.average,
                     other.total_keys, other.total_clicks, other.elapsed_s, other.sample_count,
                     other.sample_front, other.sample_back, other.paused, other.session_active,
-                    other.overlay_visible, other.click_through, other.breakdown, other.show_fps,
-                    other.startup, other.count_keyboard, other.count_mouse, other.ignore_injected,
-                    other.opacity, other.scale, other.anchor, other.dark, other.accent,
-                    other.history_size, other.history_best_peak, other.history_newest_start,
-                    other.history_newest_duration, other.today_key);
+                    other.overlay_visible, other.click_through, other.overlay_layout,
+                    other.startup, other.count_keyboard, other.count_mouse,
+                    other.ignore_injected, other.opacity, other.scale, other.anchor, other.dark,
+                    other.accent, other.history_size, other.history_best_peak,
+                    other.history_newest_start, other.history_newest_duration, other.today_key,
+                    other.records_avg_cpu_temp, other.records_max_cpu_temp,
+                    other.records_avg_gpu_temp, other.records_max_gpu_temp,
+                    other.hw_cpu_temp_available, other.hw_cpu_temp_deci_c,
+                    other.hw_gpu_temp_available, other.hw_gpu_temp_deci_c,
+                    other.hw_cpu_usage_available, other.hw_cpu_usage,
+                    other.hw_gpu_usage_available, other.hw_gpu_usage,
+                    other.hw_ram_usage_available, other.hw_ram_usage,
+                    other.hw_vram_usage_available, other.hw_vram_usage);
 }
 
 void MainWindow::create(App* app, HINSTANCE instance)
@@ -236,53 +249,80 @@ void MainWindow::layout()
     const int x0 = s(12);
     const int x1 = s(kLogicalWidth) - s(12);
 
-    rc_status_ = { x1 - s(78), s(13), x1, s(39) };
+    rc_hero_ = { x0, s(12), x1, s(104) };
+    rc_status_ = { rc_hero_.right - s(276), rc_hero_.top + s(8),
+                   rc_hero_.right - s(206), rc_hero_.top + s(30) };
 
-    rc_hero_ = { x0, s(48), x1, s(140) };
-
-    rc_graph_ = { x0, s(148), x1, s(286) };
+    rc_graph_ = { x0, s(112), x1, s(250) };
     rc_plot_ = { rc_graph_.left + s(44), rc_graph_.top + s(40),
                  rc_graph_.right - s(16), rc_graph_.bottom - s(14) };
+
+    rc_hardware_ = { x0, s(258), x1, s(316) };
 
     const int stat_gap = s(8);
     const int stat_width = (x1 - x0 - stat_gap * 3) / 4;
     for (int i = 0; i < 4; ++i) {
         const int left = x0 + i * (stat_width + stat_gap);
-        rc_stat_[i] = { left, s(294), left + stat_width, s(352) };
+        rc_stat_[i] = { left, s(324), left + stat_width, s(382) };
     }
 
     const int button_gap = s(8);
     const int button_width = (x1 - x0 - button_gap * 3) / 4;
-    rc_reset_ = { x0, s(360), x0 + button_width, s(392) };
-    rc_pause_ = { rc_reset_.right + button_gap, s(360), rc_reset_.right + button_gap + button_width, s(392) };
-    rc_anchor_ = { rc_pause_.right + button_gap, s(360), rc_pause_.right + button_gap + button_width, s(392) };
-    rc_overlay_ = { rc_anchor_.right + button_gap, s(360), rc_anchor_.right + button_gap + button_width, s(392) };
+    rc_reset_ = { x0, s(390), x0 + button_width, s(422) };
+    rc_pause_ = { rc_reset_.right + button_gap, s(390), rc_reset_.right + button_gap + button_width, s(422) };
+    rc_anchor_ = { rc_pause_.right + button_gap, s(390), rc_pause_.right + button_gap + button_width, s(422) };
+    rc_overlay_ = { rc_anchor_.right + button_gap, s(390), rc_anchor_.right + button_gap + button_width, s(422) };
 
-    rc_options_ = { x0, s(400), x0 + s(332), s(664) };
-    rc_records_ = { rc_options_.right + s(10), s(400), x1, s(664) };
+    rc_overlay_items_ = { x0, s(430), x0 + s(332), s(694) };
+    rc_records_ = { rc_overlay_items_.right + s(10), s(430), x1, s(694) };
     rc_clear_ = { rc_records_.right - s(14) - s(44), rc_records_.top + s(11),
                   rc_records_.right - s(14), rc_records_.top + s(33) };
+    rc_overlay_reset_ = { rc_overlay_items_.right - s(14) - s(44),
+                          rc_overlay_items_.top + s(11),
+                          rc_overlay_items_.right - s(14),
+                          rc_overlay_items_.top + s(33) };
 
-    const int inner_x = rc_options_.left + s(14);
-    const int inner_width = rc_options_.right - s(14) - inner_x;
-    const int column_width = (inner_width - s(6)) / 2;
-    const int column_two_x = inner_x + column_width + s(6);
-    for (int i = 0; i < 7; ++i) {
-        const int row = i / 2;
-        const int column = i % 2;
-        const int left = column == 0 ? inner_x : column_two_x;
-        const int top = rc_options_.top + s(44) + row * s(26);
-        rc_check_[i] = { left, top, left + column_width, top + s(20) };
+    {
+        const int inner_x = rc_overlay_items_.left + s(14);
+        const int inner_right = rc_overlay_items_.right - s(14);
+        const int button_w = s(26);
+        const int button_h = s(18);
+        for (int i = 0; i < kOverlayItemCount; ++i) {
+            const int top = rc_overlay_items_.top + s(42) + i * s(22);
+            rc_overlay_row_[i] = { inner_x, top, inner_right, top + s(20) };
+            const int button_y = top + (s(20) - button_h) / 2;
+            rc_overlay_down_[i] = { inner_right - button_w, button_y,
+                                    inner_right, button_y + button_h };
+            rc_overlay_up_[i] = { inner_right - button_w * 2 - s(4), button_y,
+                                  inner_right - button_w - s(4), button_y + button_h };
+            rc_overlay_toggle_[i] = { inner_x, top, rc_overlay_up_[i].left - s(4),
+                                      top + s(20) };
+        }
     }
 
-    rc_opacity_track_ = { inner_x, rc_options_.top + s(184),
-                          inner_x + inner_width, rc_options_.top + s(190) };
-    rc_opacity_hit_ = { inner_x, rc_options_.top + s(168),
-                        inner_x + inner_width, rc_options_.top + s(206) };
-    rc_scale_track_ = { inner_x, rc_options_.top + s(236),
-                        inner_x + inner_width, rc_options_.top + s(242) };
-    rc_scale_hit_ = { inner_x, rc_options_.top + s(220),
-                      inner_x + inner_width, rc_options_.top + s(258) };
+    rc_options_ = { x0, s(702), x1, s(810) };
+    {
+        const int inner_x = rc_options_.left + s(14);
+        const int column_width = s(142);
+        const int column_two_x = inner_x + s(150);
+        for (int i = 0; i < 5; ++i) {
+            const int row = i / 2;
+            const int column = i % 2;
+            const int left = column == 0 ? inner_x : column_two_x;
+            const int top = rc_options_.top + s(36) + row * s(22);
+            rc_check_[i] = { left, top, left + column_width, top + s(20) };
+        }
+        const int sliders_x = rc_options_.right - s(14) - s(230);
+        const int sliders_right = rc_options_.right - s(14);
+        rc_opacity_track_ = { sliders_x, rc_options_.top + s(46),
+                              sliders_right, rc_options_.top + s(52) };
+        rc_opacity_hit_ = { sliders_x, rc_options_.top + s(20),
+                            sliders_right, rc_options_.top + s(58) };
+        rc_scale_track_ = { sliders_x, rc_options_.top + s(84),
+                            sliders_right, rc_options_.top + s(90) };
+        rc_scale_hit_ = { sliders_x, rc_options_.top + s(58),
+                          sliders_right, rc_options_.top + s(96) };
+    }
 }
 
 MainWindow::DrawState MainWindow::current_draw_state() const
@@ -310,8 +350,7 @@ MainWindow::DrawState MainWindow::current_draw_state() const
     state.session_active = app_->session_active();
     state.overlay_visible = settings.overlay_visible;
     state.click_through = settings.overlay_click_through;
-    state.breakdown = settings.overlay_show_breakdown;
-    state.show_fps = settings.overlay_show_fps;
+    state.overlay_layout = settings.overlay_layout;
     state.startup = app_->startup_enabled_live();
     state.count_keyboard = settings.count_keyboard;
     state.count_mouse = settings.count_mouse;
@@ -322,7 +361,12 @@ MainWindow::DrawState MainWindow::current_draw_state() const
     state.dark = app_->theme().dark;
     state.accent = app_->theme().accent;
     state.history_size = history.size();
-    state.history_best_peak = records_summarize(history, unix_now_s(), 0).best_peak_apm;
+    const RecordsSummary live_records = records_summarize(history, unix_now_s(), 0);
+    state.history_best_peak = live_records.best_peak_apm;
+    state.records_avg_cpu_temp = live_records.avg_cpu_temp_deci_c;
+    state.records_max_cpu_temp = live_records.max_cpu_temp_deci_c;
+    state.records_avg_gpu_temp = live_records.avg_gpu_temp_deci_c;
+    state.records_max_gpu_temp = live_records.max_gpu_temp_deci_c;
     if (!history.empty()) {
         state.history_newest_start = history.back().start_unix;
         state.history_newest_duration = history.back().duration_ms;
@@ -332,6 +376,19 @@ MainWindow::DrawState MainWindow::current_draw_state() const
         state.today_key = (local->tm_year + 1900) * 10000 + (local->tm_mon + 1) * 100 +
                           local->tm_mday;
     }
+    const HardwareReading& hardware = app_->hardware();
+    state.hw_cpu_temp_available = hardware.cpu_temp_available;
+    state.hw_cpu_temp_deci_c = hardware.cpu_temp_deci_c;
+    state.hw_gpu_temp_available = hardware.gpu_temp_available;
+    state.hw_gpu_temp_deci_c = hardware.gpu_temp_deci_c;
+    state.hw_cpu_usage_available = hardware.cpu_usage_available;
+    state.hw_cpu_usage = hardware.cpu_usage_percent;
+    state.hw_gpu_usage_available = hardware.gpu_usage_available;
+    state.hw_gpu_usage = hardware.gpu_usage_percent;
+    state.hw_ram_usage_available = hardware.ram_usage_available;
+    state.hw_ram_usage = hardware.ram_usage_percent;
+    state.hw_vram_usage_available = hardware.vram_usage_available;
+    state.hw_vram_usage = hardware.vram_usage_percent;
     return state;
 }
 
@@ -365,15 +422,7 @@ void MainWindow::paint(HDC target, int width, int height)
     if (!canvas.begin(target, width, height, theme.bg, dpi_))
         return;
 
-    // Header.
-    if (paused) {
-        canvas.boxed(rc_status_.left, rc_status_.top, rc_status_.right, rc_status_.bottom, s(13),
-                     blend_color(theme.card, theme.warn, 0.18),
-                     blend_color(theme.card, theme.warn, 0.42));
-        canvas.text(font_small_bold_, L"PAUSED", rc_status_, DT_CENTER, theme.warn);
-    }
-
-    // Hero card.
+    // Hero card (with the PAUSED pill inside it so there is no empty header band).
     canvas.boxed(rc_hero_.left, rc_hero_.top, rc_hero_.right, rc_hero_.bottom, s(12),
                  theme.card, theme.border);
     {
@@ -399,6 +448,13 @@ void MainWindow::paint(HDC target, int width, int height)
         canvas.text(font_hero_stat_, std::to_wstring(stats.peak_apm), peak_value, DT_LEFT, theme.text);
         canvas.text(font_small_, L"Average", average_label, DT_LEFT, theme.text2);
         canvas.text(font_hero_stat_, std::to_wstring(stats.average_apm), average_value, DT_LEFT, theme.text);
+
+        if (paused) {
+            canvas.boxed(rc_status_.left, rc_status_.top, rc_status_.right, rc_status_.bottom,
+                         s(13), blend_color(theme.card, theme.warn, 0.18),
+                         blend_color(theme.card, theme.warn, 0.42));
+            canvas.text(font_small_bold_, L"PAUSED", rc_status_, DT_CENTER, theme.warn);
+        }
     }
 
     // Activity graph.
@@ -501,6 +557,56 @@ void MainWindow::paint(HDC target, int width, int height)
         }
     }
 
+    // Hardware card.
+    canvas.boxed(rc_hardware_.left, rc_hardware_.top, rc_hardware_.right, rc_hardware_.bottom, s(12),
+                 theme.card, theme.border);
+    {
+        const int left = rc_hardware_.left + s(14);
+        const int right = rc_hardware_.right - s(14);
+        const int top = rc_hardware_.top;
+        const int bottom = rc_hardware_.bottom;
+        RECT title{ left, top, left + s(70), bottom };
+        canvas.text(font_section_, L"Hardware", title, DT_LEFT, theme.text);
+
+        const HardwareReading& hardware = app_->hardware();
+        struct HardwareMetric {
+            const wchar_t* label;
+            std::wstring value;
+            bool available;
+        };
+        const HardwareMetric metrics[6] = {
+            { L"CPU temp", hardware.cpu_temp_available
+                               ? format_temperature(hardware.cpu_temp_deci_c) : L"--",
+              hardware.cpu_temp_available },
+            { L"CPU usage", hardware.cpu_usage_available
+                                ? format_percent(hardware.cpu_usage_percent) : L"--",
+              hardware.cpu_usage_available },
+            { L"GPU temp", hardware.gpu_temp_available
+                               ? format_temperature(hardware.gpu_temp_deci_c) : L"--",
+              hardware.gpu_temp_available },
+            { L"GPU usage", hardware.gpu_usage_available
+                                ? format_percent(hardware.gpu_usage_percent) : L"--",
+              hardware.gpu_usage_available },
+            { L"RAM usage", hardware.ram_usage_available
+                                ? format_percent(hardware.ram_usage_percent) : L"--",
+              hardware.ram_usage_available },
+            { L"VRAM usage", hardware.vram_usage_available
+                                 ? format_percent(hardware.vram_usage_percent) : L"--",
+              hardware.vram_usage_available },
+        };
+        const int metrics_left = left + s(82);
+        const int cell_width = (right - metrics_left) / 6;
+        for (int i = 0; i < 6; ++i) {
+            const int cell_left = metrics_left + i * cell_width;
+            const int cell_right = cell_left + cell_width - s(6);
+            RECT label_rect{ cell_left, top + s(8), cell_right, top + s(26) };
+            RECT value_rect{ cell_left, top + s(27), cell_right, top + s(52) };
+            canvas.text(font_small_, metrics[i].label, label_rect, DT_LEFT, theme.text2);
+            canvas.text(font_metric_, metrics[i].value, value_rect, DT_LEFT,
+                        metrics[i].available ? theme.accent : theme.text2);
+        }
+    }
+
     // Session totals.
     {
         const std::wstring labels[4] = { L"Keys", L"Clicks", L"Actions", L"Session" };
@@ -555,12 +661,93 @@ void MainWindow::paint(HDC target, int width, int height)
     draw_button(rc_overlay_, settings.overlay_visible ? L"Hide overlay" : L"Show overlay",
                 ID_OVERLAY, false);
 
+    // Overlay items card.
+    canvas.boxed(rc_overlay_items_.left, rc_overlay_items_.top, rc_overlay_items_.right,
+                 rc_overlay_items_.bottom, s(12), theme.card, theme.border);
+    {
+        RECT title{ rc_overlay_items_.left + s(14), rc_overlay_items_.top + s(12),
+                    rc_overlay_reset_.left - s(4), rc_overlay_items_.top + s(32) };
+        canvas.text(font_section_, L"Overlay items", title, DT_LEFT, theme.text);
+        canvas.text(font_small_bold_, L"Reset", rc_overlay_reset_, DT_RIGHT,
+                    hover_id_ == ID_OVERLAY_RESET ? theme.accent : theme.text2);
+
+        const OverlayLayout& layout = settings.overlay_layout;
+        if (drag_overlay_active_ && drag_overlay_index_ >= 0 &&
+            drag_overlay_index_ < kOverlayItemCount) {
+            const RECT& drag_row = rc_overlay_row_[drag_overlay_index_];
+            canvas.round_fill(drag_row.left - s(2), drag_row.top - s(1),
+                              drag_row.right + s(2), drag_row.bottom + s(1), s(5),
+                              blend_color(theme.card, theme.accent, 0.20));
+        }
+        for (int i = 0; i < kOverlayItemCount; ++i) {
+            const OverlayItem item = layout.order[static_cast<size_t>(i)];
+            const bool enabled = overlay_item_enabled(layout, item);
+            const RECT& row = rc_overlay_row_[i];
+            const int toggle_id = ID_OVERLAY_TOGGLE_BASE + i;
+            const bool toggle_hover = hover_id_ == toggle_id;
+            const int box = s(14);
+            const int box_x = row.left + s(2);
+            const int box_y = row.top + (row.bottom - row.top - box) / 2;
+            const COLORREF fill =
+                enabled ? theme.accent : (toggle_hover ? theme.hover : theme.control);
+            const COLORREF edge =
+                enabled ? theme.accent
+                        : (toggle_hover ? blend_color(theme.border, theme.text2, 0.45)
+                                        : theme.border);
+            canvas.boxed(box_x, box_y, box_x + box, box_y + box, s(4), fill, edge);
+            if (enabled) {
+                canvas.sync_gdi();
+                HPEN pen = CreatePen(PS_SOLID, std::max(1, s(2)), theme.on_accent);
+                HGDIOBJ old_pen = SelectObject(canvas.dc(), pen);
+                MoveToEx(canvas.dc(), box_x + s(3), box_y + s(7), nullptr);
+                LineTo(canvas.dc(), box_x + s(6), box_y + s(10));
+                LineTo(canvas.dc(), box_x + s(11), box_y + s(4));
+                SelectObject(canvas.dc(), old_pen);
+                DeleteObject(pen);
+            }
+            RECT number_rect{ row.left + s(22), row.top, row.left + s(38), row.bottom };
+            canvas.text(font_small_, std::to_wstring(i + 1), number_rect, DT_RIGHT, theme.text2);
+            RECT label{ row.left + s(44), row.top, rc_overlay_up_[i].left - s(4), row.bottom };
+            canvas.text(font_body_, overlay_item_name(item), label, DT_LEFT,
+                        enabled ? theme.text : theme.text2);
+
+            auto draw_arrow = [&](const RECT& rect, int id, const wchar_t* glyph, bool can_move) {
+                const bool hover = can_move && hover_id_ == id;
+                const bool down = can_move && pressed_id_ == id;
+                const COLORREF fill =
+                    !can_move ? blend_color(theme.card, theme.border, 0.35)
+                              : (down ? theme.pressed : (hover ? theme.hover : theme.control));
+                const COLORREF edge =
+                    can_move && (hover || down) ? blend_color(theme.border, theme.text2, 0.35)
+                                                : theme.border;
+                const COLORREF glyph_color =
+                    can_move ? theme.text : blend_color(theme.card, theme.text2, 0.45);
+                canvas.boxed(rect.left, rect.top, rect.right, rect.bottom, s(5), fill, edge);
+                canvas.text(font_small_bold_, glyph, rect, DT_CENTER, glyph_color);
+            };
+            draw_arrow(rc_overlay_up_[i], ID_OVERLAY_UP_BASE + i, L"\u25B2", i > 0);
+            draw_arrow(rc_overlay_down_[i], ID_OVERLAY_DOWN_BASE + i, L"\u25BC",
+                       i + 1 < kOverlayItemCount);
+        }
+        if (drag_overlay_active_ && drag_overlay_index_ >= 0 &&
+            drag_overlay_target_ >= 0 && drag_overlay_index_ < kOverlayItemCount &&
+            drag_overlay_target_ < kOverlayItemCount &&
+            drag_overlay_target_ != drag_overlay_index_) {
+            const int marker_y = drag_overlay_target_ < drag_overlay_index_
+                                     ? rc_overlay_row_[drag_overlay_target_].top
+                                     : rc_overlay_row_[drag_overlay_target_].bottom;
+            canvas.fill_rect(rc_overlay_items_.left + s(14), marker_y - s(1),
+                             rc_overlay_items_.right - s(14), marker_y + s(1),
+                             theme.accent);
+        }
+    }
+
     // Options card.
     canvas.boxed(rc_options_.left, rc_options_.top, rc_options_.right, rc_options_.bottom, s(12),
                  theme.card, theme.border);
     {
-        RECT title{ rc_options_.left + s(14), rc_options_.top + s(12),
-                    rc_options_.right - s(14), rc_options_.top + s(32) };
+        RECT title{ rc_options_.left + s(14), rc_options_.top + s(10),
+                    rc_options_.right - s(14), rc_options_.top + s(28) };
         canvas.text(font_section_, L"Options", title, DT_LEFT, theme.text);
 
         struct CheckDef {
@@ -568,17 +755,14 @@ void MainWindow::paint(HDC target, int width, int height)
             int id;
             bool checked;
         };
-        const CheckDef checks[7] = {
+        const CheckDef checks[5] = {
             { L"Keyboard", ID_CHECK_KEYBOARD, settings.count_keyboard },
             { L"Mouse clicks", ID_CHECK_MOUSE, settings.count_mouse },
             { L"Ignore injected", ID_CHECK_INJECTED, settings.ignore_injected },
             { L"Start with Windows", ID_CHECK_STARTUP, app_->startup_enabled_live() },
             { L"Click-through", ID_CHECK_CLICK_THROUGH, settings.overlay_click_through },
-            { L"APM details", ID_CHECK_BREAKDOWN, settings.overlay_show_breakdown },
-            { L"Show FPS counter", ID_CHECK_FPS, settings.overlay_show_fps },
         };
-
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < 5; ++i) {
             const RECT& row = rc_check_[i];
             const int id = checks[i].id;
             const bool hover = hover_id_ == id;
@@ -587,10 +771,9 @@ void MainWindow::paint(HDC target, int width, int height)
             const int box_x = row.left + s(2);
             const int box_y = row.top + (row.bottom - row.top - box) / 2;
             const COLORREF fill = checked ? theme.accent : (hover ? theme.hover : theme.control);
-            const COLORREF edge = checked
-                                      ? theme.accent
-                                      : (hover ? blend_color(theme.border, theme.text2, 0.45)
-                                               : theme.border);
+            const COLORREF edge =
+                checked ? theme.accent
+                        : (hover ? blend_color(theme.border, theme.text2, 0.45) : theme.border);
             canvas.boxed(box_x, box_y, box_x + box, box_y + box, s(4), fill, edge);
             if (checked) {
                 canvas.sync_gdi();
@@ -608,9 +791,10 @@ void MainWindow::paint(HDC target, int width, int height)
 
         auto draw_slider = [&](int id, const RECT& track, const std::wstring& label,
                                int value, int minimum, int maximum) {
-            RECT label_rect{ track.left, track.top - s(28), track.right, track.top - s(10) };
+            RECT label_rect{ track.left, track.top - s(22), track.right, track.top - s(6) };
             canvas.text(font_body_, label, label_rect, DT_LEFT, theme.text);
-            canvas.text(font_small_bold_, std::to_wstring(value) + L"%", label_rect, DT_RIGHT, theme.text2);
+            canvas.text(font_small_bold_, std::to_wstring(value) + L"%", label_rect, DT_RIGHT,
+                        theme.text2);
 
             const int radius_track = (track.bottom - track.top) / 2;
             canvas.round_fill(track.left, track.top, track.right, track.bottom, radius_track,
@@ -681,66 +865,65 @@ void MainWindow::paint(HDC target, int width, int height)
             canvas.text(font_small_, format_local_datetime(records.best_peak_start_unix),
                         peak_date, DT_LEFT, theme.text2);
 
-            // One compact metrics line: muted labels, larger bold accent values.
-            const int metric_top = top + s(84);
-            const int metric_bottom = top + s(104);
-            int metric_x = left;
-            auto draw_metric = [&](const wchar_t* label, const std::wstring& value,
-                                   int gap_after) {
-                const int label_width = static_cast<int>(
-                    canvas.text_size(font_small_, label).cx);
-                RECT label_rect{ metric_x, metric_top, metric_x + label_width + s(2),
-                                 metric_bottom };
-                canvas.text(font_small_, label, label_rect, DT_LEFT, theme.text2);
-                metric_x += label_width + s(4);
-                const int value_width = static_cast<int>(
-                    canvas.text_size(font_metric_, value).cx);
-                RECT value_rect{ metric_x, metric_top, metric_x + value_width + s(2),
-                                 metric_bottom };
-                canvas.text(font_metric_, value, value_rect, DT_LEFT, theme.accent);
-                metric_x += value_width + gap_after;
+            // Per-session average and maximum CPU / GPU temperatures in fixed
+            // aligned columns so both rows line up regardless of digit widths.
+            const int name_col_width = std::max(
+                static_cast<int>(canvas.text_size(font_small_bold_, L"CPU").cx),
+                static_cast<int>(canvas.text_size(font_small_bold_, L"GPU").cx));
+            const int avg_label_width =
+                static_cast<int>(canvas.text_size(font_small_, L"avg").cx);
+            const int max_label_width =
+                static_cast<int>(canvas.text_size(font_small_, L"max").cx);
+            const int temp_slot_width =
+                static_cast<int>(canvas.text_size(font_metric_, L"100\u00B0C").cx);
+            const int name_x = left;
+            const int avg_label_x = left + name_col_width + s(6);
+            const int avg_value_x = avg_label_x + avg_label_width + s(4);
+            const int max_label_x = avg_value_x + temp_slot_width + s(8);
+            const int max_value_x = max_label_x + max_label_width + s(4);
+            auto draw_temp_line = [&](int row_top, const wchar_t* who, int avg,
+                                      int max) {
+                const int row_bottom = row_top + s(16);
+                auto put = [&](const UiFont& font, const std::wstring& text, int x,
+                               int width, UINT format, COLORREF color, int dy) {
+                    RECT rect{ x, row_top + dy, x + width, row_bottom + dy };
+                    canvas.text(font, text, rect, format, color);
+                };
+                /* Different sizes/bold weights center on slightly different
+                   baselines; nudge the small name up and the muted labels down
+                   so CPU/GPU, avg/max and the 13 px values share one line. */
+                put(font_small_bold_, who, name_x, name_col_width, DT_LEFT,
+                    theme.text, -s(1));
+                put(font_small_, L"avg", avg_label_x, avg_label_width, DT_LEFT,
+                    theme.text2, s(1));
+                put(font_metric_, avg > 0 ? format_temperature(avg) : L"--",
+                    avg_value_x, temp_slot_width, DT_RIGHT,
+                    avg > 0 ? theme.accent : theme.text2, 0);
+                put(font_small_, L"max", max_label_x, max_label_width, DT_LEFT,
+                    theme.text2, s(1));
+                put(font_metric_, max > 0 ? format_temperature(max) : L"--",
+                    max_value_x, temp_slot_width, DT_RIGHT,
+                    max > 0 ? theme.accent : theme.text2, 0);
             };
-            draw_metric(L"Avg", std::to_wstring(records.best_average_apm), s(14));
-            draw_metric(L"10s",
-                        records.best_10s_apm > 0
-                            ? std::to_wstring(records.best_10s_apm) : L"--",
-                        s(14));
-            draw_metric(L"60s",
-                        records.best_60s_apm > 0
-                            ? std::to_wstring(records.best_60s_apm) : L"--",
-                        0);
+            draw_temp_line(top + s(86), L"CPU", records.avg_cpu_temp_deci_c,
+                           records.max_cpu_temp_deci_c);
+            draw_temp_line(top + s(102), L"GPU", records.avg_gpu_temp_deci_c,
+                           records.max_gpu_temp_deci_c);
 
-            canvas.fill_rect(left, top + s(112), right, top + s(113),
-                             blend_color(theme.card, theme.border, 0.7));
-
-            // Top apps: just names and their peak.
-            for (size_t i = 0; i < records.top_apps.size() && i < 2; ++i) {
-                const AppRecord& app_record = records.top_apps[i];
-                const int row_top = top + s(120) + static_cast<int>(i) * s(20);
-                RECT value_rect{ right - s(44), row_top, right, row_top + s(16) };
-                RECT app_rect{ left, row_top, value_rect.left - s(6), row_top + s(16) };
-                const std::wstring app = fit_text_to_width(
-                    canvas, font_small_bold_, widen_utf8(app_display_text(app_record.app)),
-                    static_cast<int>(app_rect.right - app_rect.left));
-                canvas.text(font_small_bold_, app, app_rect, DT_LEFT, theme.text);
-                canvas.text(font_small_bold_, std::to_wstring(app_record.best_peak_apm),
-                            value_rect, DT_RIGHT, theme.text2);
-            }
-
-            canvas.fill_rect(left, top + s(166), right, top + s(167),
+            canvas.fill_rect(left, top + s(128), right, top + s(129),
                              blend_color(theme.card, theme.border, 0.7));
 
             // Last 7 days activity chart.
-            RECT chart_title{ left, top + s(172), right - s(70), top + s(186) };
+            RECT chart_title{ left, top + s(138), right - s(70), top + s(152) };
             canvas.text(font_small_, L"Last 7 days", chart_title, DT_LEFT, theme.text2);
-            RECT chart_total{ left, top + s(172), right, top + s(186) };
+            RECT chart_total{ left, top + s(138), right, top + s(152) };
             canvas.text(font_small_, format_with_commas(records.week_actions),
                         chart_total, DT_CENTER, theme.text2);
 
             const int bar_gap = s(6);
             const int bar_width =
                 (width - bar_gap * (kRecordsActivityDays - 1)) / kRecordsActivityDays;
-            const int chart_top = top + s(190);
+            const int chart_top = top + s(160);
             const int chart_bottom = top + s(238);
             int64_t max_actions = 0;
             for (int64_t value : records.daily_actions)
@@ -774,7 +957,7 @@ void MainWindow::paint(HDC target, int width, int height)
         }
     }
 
-    RECT footer{ s(12), s(672), s(kLogicalWidth) - s(12), s(692) };
+    RECT footer{ s(12), s(818), s(kLogicalWidth) - s(12), s(838) };
     canvas.text(font_small_,
                 L"Hotkeys: Ctrl+Shift+O overlay  \u00B7  +R end session  \u00B7  +P pause  \u00B7  +C click-through",
                 footer, DT_CENTER, theme.text2);
@@ -810,7 +993,17 @@ int MainWindow::hit_test(POINT pt) const
         return ID_OVERLAY;
     if (point_in(rc_clear_, pt) && interactive_id(ID_CLEAR))
         return ID_CLEAR;
-    for (int i = 0; i < 7; ++i) {
+    if (point_in(rc_overlay_reset_, pt))
+        return ID_OVERLAY_RESET;
+    for (int i = 0; i < kOverlayItemCount; ++i) {
+        if (point_in(rc_overlay_toggle_[i], pt))
+            return ID_OVERLAY_TOGGLE_BASE + i;
+        if (point_in(rc_overlay_up_[i], pt) && i > 0)
+            return ID_OVERLAY_UP_BASE + i;
+        if (point_in(rc_overlay_down_[i], pt) && i + 1 < kOverlayItemCount)
+            return ID_OVERLAY_DOWN_BASE + i;
+    }
+    for (int i = 0; i < 5; ++i) {
         if (point_in(rc_check_[i], pt))
             return ID_CHECK_KEYBOARD + i;
     }
@@ -842,6 +1035,9 @@ void MainWindow::clear_mouse_state()
 {
     pressed_id_ = ID_NONE;
     drag_slider_ = ID_NONE;
+    drag_overlay_index_ = -1;
+    drag_overlay_target_ = -1;
+    drag_overlay_active_ = false;
     if (hwnd_)
         InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -876,6 +1072,12 @@ void MainWindow::on_mouse_down(POINT pt)
         set_slider_from_x(id, pt.x, false);
         return;
     }
+    if (id >= ID_OVERLAY_TOGGLE_BASE && id < ID_OVERLAY_TOGGLE_BASE + kOverlayItemCount) {
+        drag_overlay_index_ = id - ID_OVERLAY_TOGGLE_BASE;
+        drag_overlay_target_ = drag_overlay_index_;
+        drag_overlay_start_y_ = pt.y;
+        drag_overlay_active_ = false;
+    }
     if (interactive_id(id)) {
         pressed_id_ = id;
         SetCapture(hwnd_);
@@ -887,6 +1089,22 @@ void MainWindow::on_mouse_move(POINT pt)
 {
     if (drag_slider_ != ID_NONE) {
         set_slider_from_x(drag_slider_, pt.x, false);
+        return;
+    }
+    if (drag_overlay_index_ >= 0 && GetCapture() == hwnd_) {
+        if (!drag_overlay_active_ &&
+            std::abs(pt.y - drag_overlay_start_y_) >= std::max(2, s(4)))
+            drag_overlay_active_ = true;
+        if (drag_overlay_active_) {
+            const int rows_top = rc_overlay_items_.top + s(42);
+            const int pitch = std::max(1, s(22));
+            const int row = static_cast<int>((pt.y - rows_top) / pitch);
+            const int target = std::clamp(row, 0, kOverlayItemCount - 1);
+            if (target != drag_overlay_target_) {
+                drag_overlay_target_ = target;
+                InvalidateRect(hwnd_, nullptr, FALSE);
+            }
+        }
         return;
     }
     update_hover(pt);
@@ -904,6 +1122,24 @@ void MainWindow::on_mouse_up(POINT pt)
         InvalidateRect(hwnd_, nullptr, FALSE);
         return;
     }
+    if (drag_overlay_active_) {
+        const int from = drag_overlay_index_;
+        const int to = drag_overlay_target_;
+        drag_overlay_active_ = false;
+        drag_overlay_index_ = -1;
+        drag_overlay_target_ = -1;
+        pressed_id_ = ID_NONE;
+        if (GetCapture() == hwnd_)
+            ReleaseCapture();
+        if (app_ && from >= 0 && to >= 0 && from != to)
+            app_->move_overlay_item_to(from, to);
+        update_hover(pt);
+        if (hwnd_)
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        return;
+    }
+    drag_overlay_index_ = -1;
+    drag_overlay_target_ = -1;
     if (pressed_id_ != ID_NONE) {
         const int id = pressed_id_;
         pressed_id_ = ID_NONE;
@@ -952,13 +1188,23 @@ void MainWindow::activate(int id)
     case ID_CHECK_CLICK_THROUGH:
         app_->set_click_through(!settings.overlay_click_through);
         break;
-    case ID_CHECK_BREAKDOWN:
-        app_->set_overlay_show_breakdown(!settings.overlay_show_breakdown);
-        break;
-    case ID_CHECK_FPS:
-        app_->set_overlay_show_fps(!settings.overlay_show_fps);
+    case ID_OVERLAY_RESET:
+        app_->reset_overlay_layout();
         break;
     default:
+        if (id >= ID_OVERLAY_TOGGLE_BASE && id < ID_OVERLAY_TOGGLE_BASE + kOverlayItemCount) {
+            const int index = id - ID_OVERLAY_TOGGLE_BASE;
+            const OverlayItem item = settings.overlay_layout.order[static_cast<size_t>(index)];
+            app_->set_overlay_item_enabled(item, !overlay_item_enabled(settings.overlay_layout, item));
+        } else if (id >= ID_OVERLAY_UP_BASE && id < ID_OVERLAY_UP_BASE + kOverlayItemCount) {
+            const int index = id - ID_OVERLAY_UP_BASE;
+            const OverlayItem item = settings.overlay_layout.order[static_cast<size_t>(index)];
+            app_->move_overlay_item(item, -1);
+        } else if (id >= ID_OVERLAY_DOWN_BASE && id < ID_OVERLAY_DOWN_BASE + kOverlayItemCount) {
+            const int index = id - ID_OVERLAY_DOWN_BASE;
+            const OverlayItem item = settings.overlay_layout.order[static_cast<size_t>(index)];
+            app_->move_overlay_item(item, 1);
+        }
         break;
     }
     if (hwnd_)

@@ -149,6 +149,10 @@ RecordsSummary records_summarize(const std::vector<SessionRecord>& history, int6
     }
 
     std::map<std::string, AppRecord> grouped;
+    int64_t cpu_temp_sum = 0;
+    int cpu_temp_count = 0;
+    int64_t gpu_temp_sum = 0;
+    int gpu_temp_count = 0;
     for (const SessionRecord& record : history) {
         const int64_t actions = std::max<int64_t>(0, record.keys) +
                                 std::max<int64_t>(0, record.clicks);
@@ -163,6 +167,24 @@ RecordsSummary records_summarize(const std::vector<SessionRecord>& history, int6
         summary.best_average_apm = std::max(summary.best_average_apm, record.average_apm);
         summary.best_10s_apm = std::max(summary.best_10s_apm, record.peak_10s_apm);
         summary.best_60s_apm = std::max(summary.best_60s_apm, record.peak_60s_apm);
+        if (record.avg_cpu_temp_deci_c > 0) {
+            cpu_temp_sum += record.avg_cpu_temp_deci_c;
+            ++cpu_temp_count;
+            summary.max_cpu_temp_deci_c =
+                std::max(summary.max_cpu_temp_deci_c, record.avg_cpu_temp_deci_c);
+        }
+        if (record.max_cpu_temp_deci_c > 0)
+            summary.max_cpu_temp_deci_c =
+                std::max(summary.max_cpu_temp_deci_c, record.max_cpu_temp_deci_c);
+        if (record.avg_gpu_temp_deci_c > 0) {
+            gpu_temp_sum += record.avg_gpu_temp_deci_c;
+            ++gpu_temp_count;
+            summary.max_gpu_temp_deci_c =
+                std::max(summary.max_gpu_temp_deci_c, record.avg_gpu_temp_deci_c);
+        }
+        if (record.max_gpu_temp_deci_c > 0)
+            summary.max_gpu_temp_deci_c =
+                std::max(summary.max_gpu_temp_deci_c, record.max_gpu_temp_deci_c);
 
         const std::string app = sanitize_app_name(record.app);
         AppRecord& entry = grouped[app];
@@ -190,6 +212,13 @@ RecordsSummary records_summarize(const std::vector<SessionRecord>& history, int6
             }
         }
     }
+
+    if (cpu_temp_count > 0)
+        summary.avg_cpu_temp_deci_c =
+            static_cast<int>((cpu_temp_sum + cpu_temp_count / 2) / cpu_temp_count);
+    if (gpu_temp_count > 0)
+        summary.avg_gpu_temp_deci_c =
+            static_cast<int>((gpu_temp_sum + gpu_temp_count / 2) / gpu_temp_count);
 
     summary.top_apps.reserve(grouped.size());
     for (const auto& item : grouped)

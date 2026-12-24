@@ -8,3 +8,6 @@ dist/
 *.exe
 *.zip
 *.sha256
+
+# Embedded signed PawnIO installer resource (see resources/PAWNIO-NOTICE.txt)
+!resources/PawnIO_setup.exe

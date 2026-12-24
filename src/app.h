@@ -13,6 +13,7 @@
 #include <windows.h>
 
 #include "apm_engine.h"
+#include "hardware_monitor.h"
 #include "input_hook.h"
 #include "main_window.h"
 #include "overlay.h"
@@ -69,6 +70,7 @@ public:
     bool overlay_visible() const { return settings_.overlay_visible; }
     bool fps_available() const { return fps_available_; }
     int fps() const { return fps_; }
+    const HardwareReading& hardware() const { return hardware_; }
     bool startup_enabled_live() const;
     void save_settings_now();
 
@@ -80,8 +82,11 @@ public:
     void set_count_keyboard(bool enabled);
     void set_count_mouse(bool enabled);
     void set_ignore_injected(bool enabled);
-    void set_overlay_show_breakdown(bool enabled);
-    void set_overlay_show_fps(bool enabled);
+    void set_overlay_item_enabled(OverlayItem item, bool enabled);
+    void move_overlay_item(OverlayItem item, int delta);
+    void move_overlay_item_to(int from_index, int to_index);
+    void reset_overlay_layout();
+    void install_cpu_sensor_driver();
     void set_startup(bool enabled);
     void set_overlay_opacity(int percent, bool save);
     void set_overlay_scale(int percent, bool save);
@@ -100,6 +105,8 @@ private:
     SessionRecord current_record(const ApmStats& stats) const;
     void trim_history();
     void clear_session_state();
+    void reset_session_temp_stats();
+    void accumulate_session_temps();
     void note_app_actions(const std::string& app, int actions);
     void update_tooltip(bool force);
     void show_tray_menu();
@@ -123,6 +130,7 @@ private:
     bool paused_ = false;
     bool fps_available_ = false;
     int fps_ = 0;
+    HardwareReading hardware_;
     bool quitting_ = false;
     bool finalized_ = false;
     bool start_minimized_ = false;
@@ -139,6 +147,12 @@ private:
     std::unordered_map<std::string, int> app_counts_;
     std::string dominant_app_;
     int dominant_app_count_ = 0;
+    int64_t session_cpu_temp_sum_ = 0;
+    int session_cpu_temp_count_ = 0;
+    int session_cpu_temp_max_ = 0;
+    int64_t session_gpu_temp_sum_ = 0;
+    int session_gpu_temp_count_ = 0;
+    int session_gpu_temp_max_ = 0;
     int64_t last_tooltip_ms_ = 0;
     int64_t last_ui_refresh_ms_ = 0;
     HICON icon_big_ = nullptr;

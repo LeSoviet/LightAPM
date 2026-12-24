@@ -4,8 +4,11 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "app.h"
+#include "format.h"
 #include "text.h"
 
 #include <objidl.h>
@@ -44,6 +47,15 @@ int scaled_alpha(int base, float opacity)
     return std::clamp(value, 0, 255);
 }
 
+struct OverlaySegment {
+    std::wstring label;
+    std::wstring value;
+    float label_width = 0.0f;
+    float value_slot_width = 0.0f;
+    float left = 0.0f;
+    int value_alpha = 255;
+};
+
 } // namespace
 
 void Overlay::create(App* app, HINSTANCE instance)
@@ -56,23 +68,21 @@ void Overlay::create(App* app, HINSTANCE instance)
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = window_proc;
     wc.hInstance = instance;
-    wc.hCursor = LoadCursorW(nullptr, IDC_SIZEALL);
+    wc.hCursor = LoadCursorW(nullptr, IDC_SIZENS);
     wc.lpszClassName = kClassName;
     RegisterClassExW(&wc);
 
     const AppSettings& settings = app_->settings();
     RECT work{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    int x = static_cast<int>(work.right) - 220;
-    int y = static_cast<int>(work.top) + 24;
-    if (overlay_position_is_set(settings)) {
-        x = settings.overlay_x;
+    int y = static_cast<int>(work.top) + 12;
+    if (overlay_position_is_set(settings))
         y = settings.overlay_y;
-    }
 
     hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
                             kClassName, L"LightAPM Overlay", WS_POPUP,
-                            x, y, 1, 1, nullptr, nullptr, instance, this);
+                            static_cast<int>(work.left), y, 1, 1, nullptr, nullptr, instance,
+                            this);
     if (!hwnd_)
         return;
 
@@ -84,9 +94,8 @@ void Overlay::create(App* app, HINSTANCE instance)
 
 void Overlay::destroy()
 {
-    if (hwnd_ && IsWindow(hwnd_)) {
+    if (hwnd_ && IsWindow(hwnd_))
         DestroyWindow(hwnd_);
-    }
     hwnd_ = nullptr;
     dragging_ = false;
     reset_cache();
@@ -101,9 +110,9 @@ void Overlay::reset_cache()
     last_paused_ = false;
     last_opacity_ = -1;
     last_scale_ = -1;
-    last_breakdown_ = false;
-    last_fps_shown_ = false;
+    last_layout_ = OverlayLayout{};
     last_fps_ = -1;
+    last_hw_ = HardwareReading{};
     last_dpi_ = -1;
 }
 
@@ -118,7 +127,7 @@ void Overlay::apply_state()
         ex_style |= WS_EX_TRANSPARENT;
     SetWindowLongPtrW(hwnd_, GWL_EXSTYLE, ex_style);
 
-    if (settings.overlay_visible) {
+    if (settings.overlay_visible && overlay_layout_has_enabled(settings.overlay_layout)) {
         SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
         reset_cache();
@@ -133,14 +142,27 @@ void Overlay::refresh()
 {
     if (!hwnd_ || !app_)
         return;
-    if (!app_->overlay_visible() || !IsWindowVisible(hwnd_))
+    if (!app_->overlay_visible())
         return;
 
     const AppSettings& settings = app_->settings();
+    if (!overlay_layout_has_enabled(settings.overlay_layout)) {
+        if (IsWindowVisible(hwnd_)) {
+            ShowWindow(hwnd_, SW_HIDE);
+            reset_cache();
+        }
+        return;
+    }
+    if (!IsWindowVisible(hwnd_)) {
+        apply_state();
+        return;
+    }
+
     const ApmStats& stats = app_->stats();
     const bool paused = app_->paused();
-    const bool fps_shown = settings.overlay_show_fps;
+    const bool fps_shown = overlay_item_enabled(settings.overlay_layout, OverlayItem::Fps);
     const int fps_value = fps_shown && app_->fps_available() ? app_->fps() : -1;
+    const HardwareReading hw = app_->hardware();
 
     if (rendered_ &&
         last_apm_ == stats.current_apm &&
@@ -149,9 +171,9 @@ void Overlay::refresh()
         last_paused_ == paused &&
         last_opacity_ == settings.overlay_opacity &&
         last_scale_ == settings.overlay_scale &&
-        last_breakdown_ == settings.overlay_show_breakdown &&
-        last_fps_shown_ == fps_shown &&
+        last_layout_ == settings.overlay_layout &&
         (!fps_shown || last_fps_ == fps_value) &&
+        last_hw_ == hw &&
         last_dpi_ == dpi_)
         return;
     render();
@@ -178,121 +200,179 @@ void Overlay::render()
         return;
 
     const AppSettings& settings = app_->settings();
+    const OverlayLayout& layout = settings.overlay_layout;
     const ApmStats& stats = app_->stats();
+    const HardwareReading hw = app_->hardware();
     const bool paused = app_->paused();
-    const bool show_breakdown = settings.overlay_show_breakdown;
-    const bool show_fps = settings.overlay_show_fps;
+    const bool show_fps = overlay_item_enabled(layout, OverlayItem::Fps);
     const int fps_value = show_fps && app_->fps_available() ? app_->fps() : -1;
 
     const float scale = (static_cast<float>(dpi_) / 96.0f) *
                         (static_cast<float>(settings.overlay_scale) / 100.0f);
     const float opacity = static_cast<float>(settings.overlay_opacity) / 100.0f;
 
-    /* Dota netgraph-inspired look: uppercase white text with a dark outline,
-       labels in a left column and numbers right-aligned in fixed columns. */
+    /* Dota netgraph-inspired look in a single full-width row: uppercase white
+       text with a dark outline, label + value groups spread across the width. */
     const wchar_t* face = pick_overlay_face();
     const float label_px = 12.0f * scale;
     const float value_px = 16.0f * scale;
     const UiFont label_font = make_overlay_font(label_px, 600, face);
     const UiFont value_font = make_overlay_font(value_px, 600, face);
 
-    const std::wstring row1_label = show_fps ? L"APM / FPS" : L"APM";
-    const std::wstring row2_label = L"KEYS / CLICKS";
-    const std::wstring apm_value = std::to_wstring(stats.current_apm);
-    const std::wstring fps_text = fps_value >= 0 ? std::to_wstring(fps_value) : L"--";
-    const std::wstring keys_value = std::to_wstring(stats.keys_in_window);
-    const std::wstring clicks_value = std::to_wstring(stats.clicks_in_window);
+    std::vector<OverlaySegment> segments;
+    segments.reserve(static_cast<size_t>(kOverlayItemCount));
+    auto add_segment = [&](const std::wstring& label, const std::wstring& value,
+                           const std::wstring& placeholder, int value_alpha) {
+        OverlaySegment segment;
+        segment.label = label;
+        segment.value = value;
+        segment.value_alpha = value_alpha;
+        segment.label_width = static_cast<float>(text_measure(label_font, label).cx);
+        segment.value_slot_width = static_cast<float>(text_measure(value_font, placeholder).cx);
+        segments.push_back(std::move(segment));
+    };
 
-    const SIZE row1_label_size = text_measure(label_font, row1_label);
-    const SIZE row2_label_size = text_measure(label_font, row2_label);
-    const SIZE label_slot_size = text_measure(label_font, L"KEYS / CLICKS");
-    const SIZE value_slot_size = text_measure(value_font, L"8888");
-    const SIZE apm_value_size = text_measure(value_font, apm_value);
-    const SIZE fps_value_size = show_fps ? text_measure(value_font, fps_text) : SIZE{};
-    const SIZE keys_value_size = show_breakdown ? text_measure(value_font, keys_value) : SIZE{};
-    const SIZE clicks_value_size = show_breakdown ? text_measure(value_font, clicks_value) : SIZE{};
+    for (OverlayItem item : layout.order) {
+        if (!overlay_item_enabled(layout, item))
+            continue;
+        switch (item) {
+        case OverlayItem::Apm:
+            add_segment(L"APM", std::to_wstring(stats.current_apm), L"8888",
+                        paused ? 170 : 255);
+            break;
+        case OverlayItem::Fps: {
+            const std::wstring text = fps_value >= 0 ? std::to_wstring(fps_value) : L"--";
+            add_segment(L"FPS", text, L"888", fps_value >= 0 ? 255 : 160);
+            break;
+        }
+        case OverlayItem::CpuUsage:
+            add_segment(L"CPU",
+                        hw.cpu_usage_available ? format_percent(hw.cpu_usage_percent) : L"--",
+                        L"100%", paused ? 160 : (hw.cpu_usage_available ? 255 : 160));
+            break;
+        case OverlayItem::GpuUsage:
+            add_segment(L"GPU",
+                        hw.gpu_usage_available ? format_percent(hw.gpu_usage_percent) : L"--",
+                        L"100%", paused ? 160 : (hw.gpu_usage_available ? 255 : 160));
+            break;
+        case OverlayItem::RamUsage:
+            add_segment(L"RAM",
+                        hw.ram_usage_available ? format_percent(hw.ram_usage_percent) : L"--",
+                        L"100%", paused ? 160 : (hw.ram_usage_available ? 255 : 160));
+            break;
+        case OverlayItem::VramUsage:
+            add_segment(L"VRAM",
+                        hw.vram_usage_available ? format_percent(hw.vram_usage_percent) : L"--",
+                        L"100%", paused ? 160 : (hw.vram_usage_available ? 255 : 160));
+            break;
+        case OverlayItem::CpuTemp:
+            add_segment(L"CPU TEMP",
+                        hw.cpu_temp_available ? format_temperature(hw.cpu_temp_deci_c) : L"--",
+                        L"100\u00B0C", paused ? 160 : (hw.cpu_temp_available ? 255 : 160));
+            break;
+        case OverlayItem::GpuTemp:
+            add_segment(L"GPU TEMP",
+                        hw.gpu_temp_available ? format_temperature(hw.gpu_temp_deci_c) : L"--",
+                        L"100\u00B0C", paused ? 160 : (hw.gpu_temp_available ? 255 : 160));
+            break;
+        case OverlayItem::Keys:
+            add_segment(L"KEYS", std::to_wstring(stats.keys_in_window), L"8888",
+                        paused ? 160 : 235);
+            break;
+        case OverlayItem::Clicks:
+            add_segment(L"CLICKS", std::to_wstring(stats.clicks_in_window), L"8888",
+                        paused ? 160 : 235);
+            break;
+        default:
+            break;
+        }
+    }
+    if (segments.empty())
+        return;
 
-    const float pad_x = 8.0f * scale;
+    const SIZE row_label_size = text_measure(label_font, L"CPU TEMP");
+    const SIZE row_value_size = text_measure(value_font, L"100\u00B0C");
+    const float pad_x = 14.0f * scale;
     const float pad_y = 4.0f * scale;
-    const float label_gap = 12.0f * scale;
-    const float column_gap = 12.0f * scale;
-    const float line_gap = 2.0f * scale;
+    const float label_gap = 8.0f * scale;
+    const float min_segment_gap = 8.0f * scale;
 
-    /* Fixed layout: both value columns reserve room for four digits, so values
-       changing or FPS showing "--" never resize the overlay. */
-    const bool two_columns = show_fps || show_breakdown;
-    const float label_column_width = static_cast<float>(label_slot_size.cx);
-    const float column_width = static_cast<float>(value_slot_size.cx);
-    const float col1_left = label_column_width + label_gap;
-    const float col2_left = col1_left + column_width + column_gap;
-    const float content_width = two_columns ? col2_left + column_width : col1_left + column_width;
-    const float row_height = std::max(std::max(static_cast<float>(row1_label_size.cy),
-                                               static_cast<float>(row2_label_size.cy)),
-                                      static_cast<float>(value_slot_size.cy));
-    const float content_height = show_breakdown ? row_height * 2.0f + line_gap : row_height;
-    const int pixel_width = std::max(1, static_cast<int>(std::ceil(
-        pad_x * 2.0f + content_width)));
-    const int pixel_height = std::max(1, static_cast<int>(std::ceil(
-        pad_y * 2.0f + content_height)));
-
-    const float content_x = pad_x;
-    const float row1_y = pad_y;
-    const float row2_y = row1_y + row_height + line_gap;
-    const float col1_right = content_x + col1_left + column_width;
-    const float col2_right = content_x + col2_left + column_width;
+    const float row_height = std::max(static_cast<float>(row_label_size.cy),
+                                      static_cast<float>(row_value_size.cy));
+    const float content_height = row_height;
+    const int pixel_height = std::max(1, static_cast<int>(std::ceil(pad_y * 2.0f + content_height)));
 
     RECT window_rect{};
     GetWindowRect(hwnd_, &window_rect);
-    int x = window_rect.left;
-    int y = window_rect.top;
+    HMONITOR monitor = MonitorFromRect(&window_rect, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO monitor_info{};
+    monitor_info.cbSize = sizeof(monitor_info);
+    RECT work{};
+    if (!(monitor && GetMonitorInfoW(monitor, &monitor_info))) {
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    } else {
+        work = monitor_info.rcWork;
+    }
+    /* The overlay is a single long strip spanning the whole monitor work area. */
+    const int pixel_width = std::max(1, static_cast<int>(work.right - work.left));
+    const float available_width = std::max(1.0f, static_cast<float>(pixel_width) - pad_x * 2.0f);
 
-    RECT desired{ x, y, x + pixel_width, y + pixel_height };
-    HMONITOR monitor = MonitorFromRect(&desired, MONITOR_DEFAULTTONEAREST);
-    MONITORINFO info{};
-    info.cbSize = sizeof(info);
-    RECT work = desired;
-    if (monitor && GetMonitorInfoW(monitor, &info))
-        work = info.rcWork;
+    float total_width = 0.0f;
+    for (const OverlaySegment& segment : segments)
+        total_width += segment.label_width + label_gap + segment.value_slot_width;
+    const float segment_gap_total =
+        segments.size() > 1 ? min_segment_gap * static_cast<float>(segments.size() - 1) : 0.0f;
+
+    if (segments.size() == 1) {
+        const float width = segments[0].label_width + label_gap + segments[0].value_slot_width;
+        segments[0].left = pad_x + (available_width - width) * 0.5f;
+    } else if (total_width + segment_gap_total <= available_width) {
+        /* Even columns across the full width, each label/value group centered. */
+        const float column_width = available_width / static_cast<float>(segments.size());
+        for (size_t i = 0; i < segments.size(); ++i) {
+            OverlaySegment& segment = segments[i];
+            const float width =
+                segment.label_width + label_gap + segment.value_slot_width;
+            segment.left = pad_x + static_cast<float>(i) * column_width +
+                           std::max(0.0f, (column_width - width) * 0.5f);
+        }
+    } else {
+        const float gap = min_segment_gap;
+        float x = pad_x;
+        for (OverlaySegment& segment : segments) {
+            segment.left = x;
+            x += segment.label_width + label_gap + segment.value_slot_width + gap;
+        }
+    }
+
     const int margin = static_cast<int>(std::lround(12.0f * scale));
-    const int work_width = static_cast<int>(work.right - work.left);
     const int work_height = static_cast<int>(work.bottom - work.top);
-
+    int x = static_cast<int>(work.left);
+    int y = static_cast<int>(work.top) + margin;
     if (dragging_) {
-        /* Keep the live drag position: settings still hold the old anchor or
-           saved position until WM_LBUTTONUP, so any timer-driven repaint mid-drag
-           must not snap the overlay back. */
-        x = pixel_width >= work_width
-                ? static_cast<int>(work.left)
-                : std::clamp(x, static_cast<int>(work.left), static_cast<int>(work.right) - pixel_width);
+        x = static_cast<int>(work.left);
         y = pixel_height >= work_height
                 ? static_cast<int>(work.top)
-                : std::clamp(y, static_cast<int>(work.top), static_cast<int>(work.bottom) - pixel_height);
-    } else if (settings.overlay_anchor == kOverlayAnchorTopLeft) {
-        x = static_cast<int>(work.left) + margin;
+                : std::clamp(static_cast<int>(window_rect.top), static_cast<int>(work.top),
+                             static_cast<int>(work.bottom) - pixel_height);
+    } else if (settings.overlay_anchor == kOverlayAnchorTopLeft ||
+               settings.overlay_anchor == kOverlayAnchorTopRight) {
+        x = static_cast<int>(work.left);
         y = static_cast<int>(work.top) + margin;
-    } else if (settings.overlay_anchor == kOverlayAnchorTopRight) {
-        x = static_cast<int>(work.right) - margin - pixel_width;
-        y = static_cast<int>(work.top) + margin;
-    } else if (settings.overlay_anchor == kOverlayAnchorBottomLeft) {
-        x = static_cast<int>(work.left) + margin;
-        y = static_cast<int>(work.bottom) - margin - pixel_height;
-    } else if (settings.overlay_anchor == kOverlayAnchorBottomRight) {
-        x = static_cast<int>(work.right) - margin - pixel_width;
+    } else if (settings.overlay_anchor == kOverlayAnchorBottomLeft ||
+               settings.overlay_anchor == kOverlayAnchorBottomRight) {
+        x = static_cast<int>(work.left);
         y = static_cast<int>(work.bottom) - margin - pixel_height;
     } else {
-        if (overlay_position_is_set(settings)) {
-            x = settings.overlay_x;
+        x = static_cast<int>(work.left);
+        if (overlay_position_is_set(settings))
             y = settings.overlay_y;
-        } else {
-            x = static_cast<int>(work.right) - margin - pixel_width;
+        else
             y = static_cast<int>(work.top) + margin;
-        }
-        x = pixel_width >= work_width
-                ? static_cast<int>(work.left)
-                : std::clamp(x, static_cast<int>(work.left), static_cast<int>(work.right) - pixel_width);
         y = pixel_height >= work_height
                 ? static_cast<int>(work.top)
-                : std::clamp(y, static_cast<int>(work.top), static_cast<int>(work.bottom) - pixel_height);
+                : std::clamp(y, static_cast<int>(work.top),
+                             static_cast<int>(work.bottom) - pixel_height);
     }
 
     HDC screen = GetDC(nullptr);
@@ -414,37 +494,14 @@ void Overlay::render()
             };
 
             const COLORREF label_color = paused ? RGB(251, 191, 36) : RGB(240, 244, 248);
-            draw_outlined_text(label_font, row1_label, content_x, row1_y,
-                               label_column_width, row_height, DT_LEFT | DT_VCENTER,
-                               label_color, 245);
-
-            const float apm_width =
-                std::max(column_width, static_cast<float>(apm_value_size.cx));
-            draw_outlined_text(value_font, apm_value, col1_right - apm_width, row1_y,
-                               apm_width, row_height, DT_RIGHT | DT_VCENTER,
-                               RGB(255, 255, 255), paused ? 170 : 255);
-            if (show_fps) {
-                const float fps_width =
-                    std::max(column_width, static_cast<float>(fps_value_size.cx));
-                draw_outlined_text(value_font, fps_text, col2_right - fps_width, row1_y,
-                                   fps_width, row_height, DT_RIGHT | DT_VCENTER,
-                                   RGB(255, 255, 255), fps_value >= 0 ? 255 : 160);
-            }
-            if (show_breakdown) {
-                draw_outlined_text(label_font, row2_label, content_x, row2_y,
-                                   label_column_width, row_height, DT_LEFT | DT_VCENTER,
-                                   RGB(240, 244, 248), 225);
-                const float keys_width =
-                    std::max(column_width, static_cast<float>(keys_value_size.cx));
-                draw_outlined_text(value_font, keys_value, col1_right - keys_width, row2_y,
-                                   keys_width, row_height, DT_RIGHT | DT_VCENTER,
-                                   RGB(255, 255, 255), paused ? 160 : 235);
-                const float clicks_width =
-                    std::max(column_width, static_cast<float>(clicks_value_size.cx));
-                draw_outlined_text(value_font, clicks_value, col2_right - clicks_width,
-                                   row2_y, clicks_width, row_height,
-                                   DT_RIGHT | DT_VCENTER, RGB(255, 255, 255),
-                                   paused ? 160 : 235);
+            for (const OverlaySegment& segment : segments) {
+                draw_outlined_text(label_font, segment.label, segment.left, pad_y,
+                                   segment.label_width, row_height, DT_LEFT | DT_VCENTER,
+                                   label_color, 245);
+                const float value_left = segment.left + segment.label_width + label_gap;
+                draw_outlined_text(value_font, segment.value, value_left, pad_y,
+                                   segment.value_slot_width, row_height, DT_RIGHT | DT_VCENTER,
+                                   RGB(255, 255, 255), segment.value_alpha);
             }
             text_release_render_target(text_target);
         }
@@ -477,9 +534,9 @@ void Overlay::render()
     last_paused_ = paused;
     last_opacity_ = settings.overlay_opacity;
     last_scale_ = settings.overlay_scale;
-    last_breakdown_ = show_breakdown;
-    last_fps_shown_ = show_fps;
+    last_layout_ = layout;
     last_fps_ = show_fps ? fps_value : -1;
+    last_hw_ = hw;
     last_dpi_ = dpi_;
 }
 
@@ -513,7 +570,7 @@ LRESULT Overlay::handle(UINT msg, WPARAM wparam, LPARAM lparam)
 
     case WM_SETCURSOR:
         if (LOWORD(lparam) == HTCLIENT) {
-            SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
+            SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
             return TRUE;
         }
         break;
@@ -531,10 +588,9 @@ LRESULT Overlay::handle(UINT msg, WPARAM wparam, LPARAM lparam)
         if (dragging_ && GetCapture() == hwnd_) {
             POINT cursor{};
             GetCursorPos(&cursor);
-            const int dx = cursor.x - drag_start_cursor_.x;
             const int dy = cursor.y - drag_start_cursor_.y;
             SetWindowPos(hwnd_, HWND_TOPMOST,
-                         drag_start_rect_.left + dx, drag_start_rect_.top + dy,
+                         drag_start_rect_.left, drag_start_rect_.top + dy,
                          0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         }
         return 0;

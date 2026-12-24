@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "overlay_layout.h"
+
 constexpr int kOverlayPosUnset = (-2147483647 - 1);
 constexpr int kOverlayAnchorFree = 0;
 constexpr int kOverlayAnchorTopLeft = 1;
@@ -23,8 +25,7 @@ struct AppSettings {
     bool ignore_injected = true;
     bool overlay_visible = true;
     bool overlay_click_through = false;
-    bool overlay_show_breakdown = true;
-    bool overlay_show_fps = false;
+    OverlayLayout overlay_layout = overlay_layout_default();
     int overlay_opacity = 85;
     int overlay_scale = 100;
     int overlay_anchor = kOverlayAnchorTopRight;
@@ -42,6 +43,10 @@ struct SessionRecord {
     std::string app;
     int peak_10s_apm = 0;
     int peak_60s_apm = 0;
+    int avg_cpu_temp_deci_c = 0;
+    int max_cpu_temp_deci_c = 0;
+    int avg_gpu_temp_deci_c = 0;
+    int max_gpu_temp_deci_c = 0;
 };
 
 bool overlay_position_is_set(const AppSettings& settings);

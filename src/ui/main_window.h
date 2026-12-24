@@ -10,6 +10,7 @@
 #endif
 #include <windows.h>
 
+#include "overlay_layout.h"
 #include "text.h"
 
 class App;
@@ -18,7 +19,7 @@ class MainWindow {
 public:
     static constexpr const wchar_t* kClassName = L"LightAPM.MainWindow";
     static constexpr int kLogicalWidth = 600;
-    static constexpr int kLogicalHeight = 708;
+    static constexpr int kLogicalHeight = 854;
 
     void create(App* app, HINSTANCE instance);
     void destroy();
@@ -44,10 +45,12 @@ private:
         ID_CHECK_INJECTED,
         ID_CHECK_STARTUP,
         ID_CHECK_CLICK_THROUGH,
-        ID_CHECK_BREAKDOWN,
-        ID_CHECK_FPS,
         ID_SLIDER_OPACITY,
         ID_SLIDER_SCALE,
+        ID_OVERLAY_RESET,
+        ID_OVERLAY_TOGGLE_BASE = 100,
+        ID_OVERLAY_UP_BASE = 130,
+        ID_OVERLAY_DOWN_BASE = 160,
         ID_COUNT
     };
 
@@ -67,8 +70,7 @@ private:
         bool session_active = false;
         bool overlay_visible = false;
         bool click_through = false;
-        bool breakdown = false;
-        bool show_fps = false;
+        OverlayLayout overlay_layout{};
         bool startup = false;
         bool count_keyboard = false;
         bool count_mouse = false;
@@ -83,6 +85,22 @@ private:
         int64_t history_newest_start = -1;
         int64_t history_newest_duration = -1;
         int today_key = 0;
+        int records_avg_cpu_temp = 0;
+        int records_max_cpu_temp = 0;
+        int records_avg_gpu_temp = 0;
+        int records_max_gpu_temp = 0;
+        bool hw_cpu_temp_available = false;
+        int hw_cpu_temp_deci_c = 0;
+        bool hw_gpu_temp_available = false;
+        int hw_gpu_temp_deci_c = 0;
+        bool hw_cpu_usage_available = false;
+        int hw_cpu_usage = 0;
+        bool hw_gpu_usage_available = false;
+        int hw_gpu_usage = 0;
+        bool hw_ram_usage_available = false;
+        int hw_ram_usage = 0;
+        bool hw_vram_usage_available = false;
+        int hw_vram_usage = 0;
 
         bool operator==(const DrawState& other) const;
     };
@@ -115,6 +133,10 @@ private:
     int hover_id_ = ID_NONE;
     int pressed_id_ = ID_NONE;
     int drag_slider_ = ID_NONE;
+    int drag_overlay_index_ = -1;
+    int drag_overlay_target_ = -1;
+    int drag_overlay_start_y_ = 0;
+    bool drag_overlay_active_ = false;
     bool has_draw_state_ = false;
     DrawState last_draw_state_;
 
@@ -133,15 +155,22 @@ private:
     RECT rc_hero_{};
     RECT rc_graph_{};
     RECT rc_plot_{};
+    RECT rc_hardware_{};
     RECT rc_stat_[4]{};
     RECT rc_reset_{};
     RECT rc_pause_{};
     RECT rc_anchor_{};
     RECT rc_overlay_{};
+    RECT rc_overlay_items_{};
+    RECT rc_overlay_reset_{};
+    RECT rc_overlay_row_[kOverlayItemCount]{};
+    RECT rc_overlay_toggle_[kOverlayItemCount]{};
+    RECT rc_overlay_up_[kOverlayItemCount]{};
+    RECT rc_overlay_down_[kOverlayItemCount]{};
     RECT rc_options_{};
     RECT rc_records_{};
     RECT rc_clear_{};
-    RECT rc_check_[7]{};
+    RECT rc_check_[5]{};
     RECT rc_opacity_track_{};
     RECT rc_scale_track_{};
     RECT rc_opacity_hit_{};

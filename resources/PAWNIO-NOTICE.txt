@@ -1,0 +1,20 @@
+LightAPM embeds unmodified PawnIO components as resources so CPU temperature
+can be read directly on AMD Zen and Intel processors without any external
+monitoring tool:
+
+- PawnIO_setup.exe 2.2.0 (signed official installer)
+  Source: https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0
+  Driver source: https://github.com/namazso/PawnIO (GPL-2.0,
+  see PawnIO-COPYING-GPL-2.0.txt)
+  SHA-256: 1F519A22E47187F70A1379A48CA604981C4FCF694F4E65B734AAA74A9FBA3032
+
+- AMDFamily17.bin and IntelMSR.bin (signed PawnIO modules, release 0.2.12)
+  Source: https://github.com/namazso/PawnIO.Modules/releases/tag/0.2.12
+  License: LGPL-2.1 (see PawnIO-Modules-COPYING-LGPL-2.1.txt)
+  SHA-256 AMDFamily17.bin: DAE74615761B78BDF064DFB3E136252DDCC6FC727D88F14738D0E5800D427A91
+  SHA-256 IntelMSR.bin:    30A5A302283DE1E080DFEE99E686ECA91D7E53E911095CB91A320FB961F1CE12
+
+If PawnIO is not installed and LightAPM runs elevated on a supported CPU, the
+embedded installer is extracted to the temporary folder, run once with
+"-install -silent", and deleted. PawnIO can be removed at any time from
+Windows Settings > Apps.

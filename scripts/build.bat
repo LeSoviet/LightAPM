@@ -21,11 +21,15 @@ g++ %CXXFLAGS% -municode -mwindows -specs="%ROOT%\scripts\no-default-manifest.sp
   "src\core\session.cpp" ^
   "src\core\format.cpp" ^
   "src\core\input_filter.cpp" ^
+  "src\core\overlay_layout.cpp" ^
+  "src\core\sensors.cpp" ^
   "src\platform\util.cpp" ^
   "src\platform\storage.cpp" ^
   "src\platform\input_hook.cpp" ^
   "src\platform\fps_monitor.cpp" ^
   "src\platform\fps_task.cpp" ^
+  "src\platform\hardware_monitor.cpp" ^
+  "src\platform\pawnio_sensor.cpp" ^
   "src\ui\theme.cpp" ^
   "src\ui\text.cpp" ^
   "src\ui\gfx.cpp" ^
@@ -33,7 +37,7 @@ g++ %CXXFLAGS% -municode -mwindows -specs="%ROOT%\scripts\no-default-manifest.sp
   "src\ui\overlay.cpp" ^
   "src\ui\tray.cpp" ^
   "build\LightAPM.res" ^
-  -lgdiplus -ldwrite -lgdi32 -luser32 -lshell32 -ladvapi32 -lole32 -loleaut32 -luuid
+  -lgdiplus -ldwrite -lgdi32 -luser32 -lshell32 -ladvapi32 -lole32 -loleaut32 -luuid -lpdh -ldxgi
 if errorlevel 1 (popd & exit /b 1)
 
 g++ %CXXFLAGS% -o "build\LightAPM-tests.exe" ^
@@ -42,7 +46,9 @@ g++ %CXXFLAGS% -o "build\LightAPM-tests.exe" ^
   "src\core\settings.cpp" ^
   "src\core\session.cpp" ^
   "src\core\format.cpp" ^
-  "src\core\input_filter.cpp"
+  "src\core\input_filter.cpp" ^
+  "src\core\overlay_layout.cpp" ^
+  "src\core\sensors.cpp"
 if errorlevel 1 (popd & exit /b 1)
 
 "build\LightAPM-tests.exe"
