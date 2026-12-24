@@ -3,8 +3,8 @@
 </p>
 <h1 align="center">LightAPM</h1>
 <p align="center">
-  <strong>Tiny native Win32 Actions Per Minute counter for gaming.</strong><br>
-  Global keyboard and mouse tracking, a compact topmost overlay, session stats and personal records, and an optional FPS counter.
+  <strong>Tiny native Win32 gaming HUD: APM, FPS, temperatures and hardware usage.</strong><br>
+  Global keyboard and mouse APM tracking, a customizable full-width topmost overlay, live CPU/GPU temperatures and CPU/GPU/RAM/VRAM usage, session stats and personal records, and an optional FPS counter.
 </p>
 <p align="center">
   <a href="https://github.com/LightSuite/LightAPM/releases/latest"><img src="https://img.shields.io/github/v/release/LightSuite/LightAPM?style=for-the-badge&logo=github&label=release&color=2ea44f" alt="Latest release"></a>
@@ -13,6 +13,7 @@
   <a href="#features"><img src="https://img.shields.io/badge/Framework-Win32-24292F?style=for-the-badge&logo=windows&logoColor=white" alt="Win32"></a>
   <a href="#features"><img src="https://img.shields.io/badge/Text-DirectWrite-0F172A?style=for-the-badge" alt="DirectWrite"></a>
   <a href="#features"><img src="https://img.shields.io/badge/FPS-ETW%20present%20events-6D28D9?style=for-the-badge" alt="FPS via ETW present events"></a>
+  <a href="#features"><img src="https://img.shields.io/badge/Hardware-CPU%20%7C%20GPU%20%7C%20RAM%20%7C%20VRAM-E11D48?style=for-the-badge" alt="CPU/GPU temperatures and usage monitor"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/LightSuite/LightAPM?style=for-the-badge&color=blue" alt="MIT License"></a>
 </p>
 <p align="center">
@@ -24,7 +25,7 @@
   <a href="#building">Building</a>
 </p>
 
-Native C++17 / Win32, single executable. It runs without admin rights; the optional FPS counter asks for elevation once and the CPU temperature sensor optionally installs the small signed PawnIO driver from an embedded official installer when LightAPM is already elevated.
+Native C++17 / Win32, single executable. It tracks APM, shows FPS, CPU/GPU temperatures and CPU/GPU/RAM/VRAM usage in one customizable overlay, and keeps session records. It runs without admin rights; the FPS counter asks for elevation once, and CPU temperature uses the signed PawnIO driver from an embedded official installer (installed automatically on an elevated start or from the tray).
 
 ## Demo
 
@@ -39,18 +40,18 @@ Native C++17 / Win32, single executable. It runs without admin rights; the optio
 
 - **Live APM with smooth decay:** each key press or click adds to the rate and decays continuously, so it never stays stuck.
 - **Accurate counting:** one action per press/release cycle; held keys (OS auto-repeat) count once; injected input is ignored by default.
-- **Full-width overlay:** topmost, draggable, resizable and opacity-controlled, with screen-corner anchors, click-through and right-click to open the main window. Dota netgraph-like style in one long row across the monitor width: `APM`, optional `FPS`, optional `KEYS` / `CLICKS`, and optional `CPU <temp> <usage>`, `GPU <temp> <usage>`, `RAM <usage>`, fixed value slots, white outlined uppercase text, `--` when a reading is unavailable.
+- **Full-width, customizable overlay:** topmost, vertically draggable, resizable and opacity-controlled, with screen-corner anchors, click-through and right-click to open the main window. Dota netgraph-like style in one long row across the monitor width showing any enabled items in your chosen order: `APM`, `CPU usage`, `GPU usage`, `RAM usage`, `VRAM usage`, `CPU temp`, `GPU temp`, `FPS`, `Keys`, `Clicks` — fixed value slots, white outlined uppercase text, `--` when a reading is unavailable.
 - **Hardware monitor:** live CPU temperature, GPU temperature, CPU usage, GPU usage, RAM usage and VRAM usage in the main window Hardware card and in the overlay. No vendor SDK: GPU temperature uses Windows D3DKMT adapter performance data, GPU usage uses Windows GPU Engine performance counters, VRAM usage uses GPU Adapter Memory counters divided by the DXGI dedicated VRAM total, CPU/RAM usage use Win32 system APIs. CPU temperature is read directly through the signed **PawnIO** driver and official modules (the same mechanism LibreHardwareMonitor 0.9.6+ uses), so no HWiNFO or other monitor needs to be running; the official signed installer and modules are embedded in `LightAPM.exe`. If PawnIO is missing on an elevated start with an AMD Zen or Intel CPU, LightAPM installs it silently once; when not elevated, the tray offers **Install CPU sensor driver (PawnIO)**. If PawnIO cannot be used it falls back to HWiNFO shared memory, LibreHardwareMonitor/OpenHardwareMonitor WMI, and ACPI thermal zones (`MSAcpi_ThermalZoneTemperature` / `Win32_PerfFormattedData_Counters_ThermalZoneInformation`), showing `--` only when nothing is available.
 - **Optional FPS counter:** foreground app frame rate from vendor-neutral Windows ETW present events (DXGI, D3D9 and DxgKrnl, the same event family PresentMon consumes), with no injection or hooks and no vendor SDKs. The first use prompts to relaunch as administrator; an on-demand **LightAPM FPS** scheduled task prevents future UAC prompts.
-- **Customizable overlay:** every overlay item is independent — `APM`, `CPU usage`, `GPU usage`, `RAM usage`, `VRAM usage`, `CPU temp`, `GPU temp`, `FPS`, `Keys`, `Clicks`. Toggle each one and reorder by dragging its row or with the up/down arrows in the main window **Overlay items** card; the order and visibility persist in `config.ini` (`overlay_items=...`) and **Reset** restores the default layout while keeping FPS if it was enabled. Default order: `APM, CPU, GPU, RAM, VRAM, CPU TEMP, GPU TEMP, FPS` (plus optional `KEYS`, `CLICKS`).
-- **Main window:** current APM, peak and average, 5-minute activity graph, a Hardware card (CPU/GPU temp, CPU/GPU usage, RAM usage, VRAM usage), session totals, an Overlay items card, a Records card with the best peak, CPU/GPU temperature average and maximum and a 7-day activity chart, and options.
+- **Overlay items editor:** every overlay item is independent — `APM`, `CPU usage`, `GPU usage`, `RAM usage`, `VRAM usage`, `CPU temp`, `GPU temp`, `FPS`, `Keys`, `Clicks`. Toggle each one and reorder by dragging its row or with the up/down arrows in the main window **Overlay items** card; the order and visibility persist in `config.ini` (`overlay_items=...`) and **Reset** restores the default layout while keeping FPS if it was enabled. Default order: `APM, CPU, GPU, RAM, VRAM, CPU TEMP, GPU TEMP, FPS` (plus optional `KEYS`, `CLICKS`).
+- **Main window:** current APM, peak and average, 5-minute activity graph, a Hardware card (CPU/GPU temp, CPU/GPU usage, RAM usage, VRAM usage), session totals, the Overlay items editor, a Records card with the best peak, CPU/GPU temperature average and maximum and a 7-day activity chart, and options.
 - **Session lifecycle and records:** timing starts on the first counted action. A session ends when you press **End session**, after 90 seconds without actions, on quit or on sign-out; the next action starts a fresh session. You do not need to press End session to save progress: the Records card includes the active session live, and once it has at least 10 actions and 10 seconds it is checkpoint-saved immediately and every 30 seconds while new actions arrive (updating the same row), while the 90-second idle end and quit finalize it automatically. Automatic endings archive sessions with at least 10 actions and 10 seconds; manual **End session** saves any session with at least one action. Sessions store their dominant foreground app, first-to-last action duration, consistent average APM, best 10 s/60 s sustained APM, and the average and maximum CPU/GPU temperature observed while the session was active. The Records card aggregates saved sessions into best peak (with app and date), CPU/GPU temperature average/max and the last 7 days of activity.
-- **Hotkeys and tray:** `Ctrl+Shift+O` overlay, `Ctrl+Shift+R` reset, `Ctrl+Shift+P` pause, `Ctrl+Shift+C` click-through. Tray menu for overlay options, FPS, pause, reset, Start with Windows and quit.
+- **Hotkeys and tray:** `Ctrl+Shift+O` overlay, `Ctrl+Shift+R` end session, `Ctrl+Shift+P` pause, `Ctrl+Shift+C` click-through. Tray menu: Open, Show overlay, Click-through, Show FPS counter, Install CPU sensor driver (PawnIO), Overlay position, Pause counting, End session, Start with Windows and Quit.
 - **Windows integration:** follows the Windows light/dark theme and accent color, per-monitor DPI aware, single instance, portable data in `%APPDATA%\LightAPM`.
 
 ## Download
 
-Get the latest `LightAPM-v*-win64.zip` from [Releases](https://github.com/LightSuite/LightAPM/releases/latest), unzip it and run `LightAPM.exe`.
+Get the latest `LightAPM-v*-win64.zip` from [Releases](https://github.com/LightSuite/LightAPM/releases/latest), unzip it and run `LightAPM.exe`. No installer is needed: the PawnIO CPU sensor installer and modules for CPU temperatures are embedded in the executable and installed only when needed.
 
 ## Usage
 
@@ -69,9 +70,11 @@ Run `LightAPM.exe` (`--minimized` starts in the tray, `--quit` closes the runnin
 | Area | Windows 10 22H2 x64 | Windows 11 x64 | Notes |
 |---|---|---|---|
 | APM counting, overlay, stats, records | Supported | Supported | No administrator rights needed. |
+| CPU/GPU usage, GPU temp, RAM/VRAM usage | Supported | Supported | Standard Windows APIs: `GetSystemTimes`, `GlobalMemoryStatusEx`, PDH GPU counters and D3DKMT; `--` when a sensor/counter is not exposed. |
+| CPU temperature (PawnIO) | Supported | Supported | AMD Zen (17h-1Ah) and Intel CPUs. Uses the signed PawnIO driver + embedded official modules; installed silently on an elevated start or via the tray item (UAC). Falls back to HWiNFO shared memory, LibreHardwareMonitor/OpenHardwareMonitor WMI or ACPI thermal zones, otherwise `--`. |
 | FPS counter with administrator rights or Performance Log Users | Supported | Supported | Uses ETW present events; see limitations below. |
 | FPS counter as a standard user | Not available (`--`) | Not available (`--`) | Windows blocks ETW trace sessions; enabling FPS offers an elevated relaunch or the **LightAPM FPS** task. |
-| Start with Windows (`--minimized`) | Supported | Supported | Runs non-elevated, so FPS stays `--` unless the account is in Performance Log Users or LightAPM is started elevated separately. |
+| Start with Windows (`--minimized`) | Supported | Supported | Runs non-elevated, so FPS stays `--` and PawnIO CPU temp may fall back/`--` unless the account is in Performance Log Users or LightAPM is started elevated separately. |
 | Other Windows versions or architectures | Untested / unsupported | Untested / unsupported | The release is built for x64 Windows 10 22H2 and Windows 11. |
 
 - **ETW permissions:** Microsoft requires administrators or members of the **Performance Log Users** group to control event tracing sessions ([Microsoft documentation](https://learn.microsoft.com/en-us/windows/win32/etw/controlling-event-tracing-sessions)). Without either, FPS shows `--`. Membership can expose sensitive system telemetry, so grant it only when needed. Enabling FPS can relaunch as administrator once and installs the on-demand **LightAPM FPS** task to avoid future UAC prompts; `--minimized` startup never prompts or runs that task.
