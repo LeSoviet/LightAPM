@@ -40,6 +40,14 @@ $ZipHash = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLower()
 Set-Content -Path "$Zip.sha256" -Value "$ZipHash  $(Split-Path $Zip -Leaf)" -Encoding ASCII
 Write-Output "Package: $Zip"
 
+$SetupSrc = Join-Path $Root "build\LightAPM-Setup.exe"
+$Setup = Join-Path $OutDir "LightAPM-v$Version-Setup-win64.exe"
+if (Test-Path $Setup) { Remove-Item $Setup -Force }
+Copy-Item $SetupSrc $Setup
+$SetupHash = (Get-FileHash $Setup -Algorithm SHA256).Hash.ToLower()
+Set-Content -Path "$Setup.sha256" -Value "$SetupHash  $(Split-Path $Setup -Leaf)" -Encoding ASCII
+Write-Output "Setup: $Setup"
+
 if ($BackupDir) {
     $Backup = $BackupDir
     foreach ($Dir in @("build", "docs\screenshots", "scripts", "resources", "src")) {
@@ -51,7 +59,7 @@ if ($BackupDir) {
     Copy-Item (Join-Path $Root "resources\*") (Join-Path $Backup "resources") -Recurse -Force
     Copy-Item (Join-Path $Root "docs\screenshots\*") (Join-Path $Backup "docs\screenshots") -Force
     Copy-Item (Join-Path $Root "src\*") (Join-Path $Backup "src") -Recurse -Force
-    Copy-Item $Zip, "$Zip.sha256" $Backup -Force
+    Copy-Item $Zip, "$Zip.sha256", $Setup, "$Setup.sha256" $Backup -Force
     Write-Output "Backup updated: $Backup"
 }
 

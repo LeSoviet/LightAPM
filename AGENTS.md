@@ -1,6 +1,6 @@
 # LightAPM - Agent Guide
 
-LightAPM is a tiny portable Win32 GUI + overlay for tracking keyboard and mouse Actions Per Minute (APM) while gaming. Native C++17, MinGW-w64, no installer, service or driver. It runs without admin rights; the optional FPS counter asks to relaunch elevated (or uses Performance Log Users) because Windows ETW tracing requires it.
+LightAPM is a tiny portable Win32 GUI + overlay for tracking keyboard and mouse Actions Per Minute (APM) while gaming. Native C++17, MinGW-w64, no installer framework, service or driver; an optional self-contained per-user setup is also built. It runs without admin rights; the optional FPS counter asks to relaunch elevated (or uses Performance Log Users) because Windows ETW tracing requires it.
 
 ## Commands
 
@@ -11,7 +11,9 @@ LightAPM is a tiny portable Win32 GUI + overlay for tracking keyboard and mouse 
 | `build\LightAPM.exe --minimized` | Start hidden in the tray (also `--tray`), used by "Start with Windows" |
 | `build\LightAPM.exe --quit` | Close the running instance cleanly, archiving the session |
 | `build\LightAPM-tests.exe` | Run the pure logic tests directly |
-| `scripts\release-local.ps1 -BackupDir <dir>` | Build, test, package `LightAPM-v<version>-win64.zip` + `.sha256` into `dist\` (or the backup directory) and sync the backup copy |
+| `scripts\release-local.ps1 -BackupDir <dir>` | Build, test, package `LightAPM-v<version>-win64.zip` and `LightAPM-v<version>-Setup-win64.exe` + `.sha256` into `dist\` (or the backup directory) and sync the backup copy |
+| `build\LightAPM-Setup.exe` | Per-user installer GUI (no admin): flags `--quiet`, `--no-shortcuts`, `--uninstall [--quiet] [--remove-data]`, `--install-dir=<path>` |
+| `scripts\test_installer.ps1` | Install/uninstall the built setup in a temp folder, verify shortcuts, HKCU entry and cleanup (`TEST_INSTALLER_OK`) |
 
 ## Versioning
 
@@ -55,8 +57,9 @@ LightAPM is a tiny portable Win32 GUI + overlay for tracking keyboard and mouse 
   - `tray.*` - `Shell_NotifyIconW` wrapper; re-added on `TaskbarCreated`.
 - `src\tests\test_main.cpp` - pure tests for engine decay/window/peak/sustained/average/samples/capacity, key edge filter, settings, overlay layout defaults/toggle/move/move-to/tolerant parsing/roundtrip, legacy settings migration, history CSV old/new compatibility including average/max CPU/GPU temperature fields (6- to 13-field rows, invalid temp rejection), session thresholds/archived avg, app-name helpers, records summary including temperature aggregates, formatting, sensor helpers (CPU usage deltas, temperature plausibility, CPU temperature scoring).
 - `resources\LightAPM.rc` + `lightapm.ico` - icon (ID 101) + VERSIONINFO + embedded PawnIO resources (IDs 201..203). Also `PawnIO_setup.exe`, `AMDFamily17.bin`, `IntelMSR.bin`, `PAWNIO-NOTICE.txt` and the GPL-2.0/LGPL-2.1 license texts.
-- `scripts\build.bat` - MinGW-w64 `g++` (C++17, static libgcc/libstdc++) + `windres`; outputs `build\LightAPM.exe`, `build\LightAPM-tests.exe`, runs tests; links `pdh` for GPU counters and `dxgi` for VRAM total; compiles `overlay_layout.cpp`, `hardware_monitor.cpp` and `pawnio_sensor.cpp` and embeds the PawnIO resources from `resources\`.
-- `scripts\release-local.ps1` - build + test + portable zip + SHA-256 + optional backup sync.
+- `src\setup\setup.cpp` + `setup.rc` - self-contained per-user installer/uninstaller (no framework, no elevation): RCDATA payload 101 = `LightAPM.exe`, extracts to `%LOCALAPPDATA%\Programs\LightAPM`, copies itself as `Uninstall.exe`, optional Desktop/Start menu shortcuts, HKCU Uninstall entry under `...\Uninstall\LightAPM`, rewrites existing HKCU Run value, stops the app via `LightAPM.Quit` before replacing/removing, temp-copy self-delete on uninstall.
+- `scripts\build.bat` - MinGW-w64 `g++` (C++17, static libgcc/libstdc++) + `windres`; outputs `build\LightAPM.exe`, `build\LightAPM-tests.exe` and `build\LightAPM-Setup.exe`, runs tests; links `pdh` for GPU counters and `dxgi` for VRAM total; compiles `overlay_layout.cpp`, `hardware_monitor.cpp` and `pawnio_sensor.cpp` and embeds the PawnIO resources from `resources\`.
+- `scripts\release-local.ps1` - build + test + portable zip and setup exe + SHA-256 + optional backup sync.
 - `.github\workflows\ci.yml` and `release.yml` - GitHub Actions CI and tag release (MSYS2 UCRT64 toolchain).
 
 ## Invariants
@@ -67,7 +70,7 @@ LightAPM is a tiny portable Win32 GUI + overlay for tracking keyboard and mouse 
 - UI theme follows Windows automatically; do not add a theme switch or LIVE pill.
 - Overlay repaint only when its displayed state changes; fixed layout with fixed placeholder value slots (no shifting as values change or readings show `--`) in either the full-width bar or the compact box panel.
 - No hardcoded user paths or drive letters. Use `%APPDATA%` (shell) and `HKCU`; startup points to the current exe.
-- Keep binary portable and dependency-free (only Windows system DLLs: GDI+, DirectWrite, shell, advapi, ole32, oleaut32, pdh, dxgi, Task Scheduler COM; no vendor SDK and no installer framework). CPU temperature reads the hardware directly through the signed PawnIO driver + official modules embedded as resources (installed silently by the embedded official setup only when LightAPM is already elevated and the driver is missing/outdated), then falls back to HWiNFO shared memory, LibreHardwareMonitor/OpenHardwareMonitor WMI and ACPI thermal zones; never hardcode a vendor, board or machine label. PawnIO is GPL-2.0 and its modules LGPL-2.1: keep the embedded binaries unmodified and keep `resources\PAWNIO-NOTICE.txt` plus the license texts and source links up to date.
+- Keep binaries portable and dependency-free (only Windows system DLLs: GDI+, DirectWrite, shell, advapi, ole32, oleaut32, pdh, dxgi, Task Scheduler COM; no vendor SDK and no installer framework). The portable zip remains; the optional self-contained per-user setup installs to `%LOCALAPPDATA%\Programs\LightAPM` with optional shortcuts and an HKCU uninstall entry, never elevates, and keeps `%APPDATA%\LightAPM` data on uninstall unless `--remove-data` is passed. CPU temperature reads the hardware directly through the signed PawnIO driver + official modules embedded as resources (installed silently by the embedded official setup only when LightAPM is already elevated and the driver is missing/outdated), then falls back to HWiNFO shared memory, LibreHardwareMonitor/OpenHardwareMonitor WMI and ACPI thermal zones; never hardcode a vendor, board or machine label. PawnIO is GPL-2.0 and its modules LGPL-2.1: keep the embedded binaries unmodified and keep `resources\PAWNIO-NOTICE.txt` plus the license texts and source links up to date.
 - FPS is read only through ETW present events (no DLL injection, no API hooks); never require elevation except for that optional feature.
 - Never commit, push, tag or publish releases unless the user explicitly asks.
 - English only for code, identifiers, comments, docs, README, screenshots and release notes; never expose personal paths or machine-specific config.

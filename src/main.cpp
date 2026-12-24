@@ -6,6 +6,7 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <objbase.h>
 #include <objidl.h>
 #include <gdiplus.h>
@@ -59,6 +60,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
 {
     ComScope com;
     enable_per_monitor_dpi();
+    /* Stable taskbar identity so the button groups under LightAPM (and its
+       installed shortcut when present) instead of a generic icon. */
+    SetCurrentProcessExplicitAppUserModelID(L"LightSuite.LightAPM");
 
     bool start_minimized = false;
     bool quit_requested = false;

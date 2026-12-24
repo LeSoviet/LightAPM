@@ -55,4 +55,17 @@ if errorlevel 1 (popd & exit /b 1)
 if errorlevel 1 (popd & exit /b 1)
 popd
 
+pushd "%ROOT%\src\setup"
+windres -I "%ROOT%\src" setup.rc -O coff -o "%ROOT%\build\LightAPM-Setup.res"
+if errorlevel 1 (popd & exit /b 1)
+popd
+
+pushd "%ROOT%"
+g++ %CXXFLAGS% -municode -mwindows -static-libgcc -static-libstdc++ -o "build\LightAPM-Setup.exe" ^
+  "src\setup\setup.cpp" ^
+  "build\LightAPM-Setup.res" ^
+  -lole32 -luuid -lshell32 -ladvapi32 -luser32 -lgdi32
+if errorlevel 1 (popd & exit /b 1)
+popd
+
 echo BUILD_OK

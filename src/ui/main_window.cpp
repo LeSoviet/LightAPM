@@ -166,6 +166,14 @@ void MainWindow::create(App* app, HINSTANCE instance)
         return;
     }
 
+    /* Pin the class icons as the window icons: explorer reads WM_GETICON
+       for the taskbar button and falls back to a generic icon when the
+       window has none set explicitly. */
+    if (wc.hIconSm)
+        SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(wc.hIconSm));
+    if (wc.hIcon)
+        SendMessageW(hwnd_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(wc.hIcon));
+
     dpi_ = static_cast<int>(GetDpiForWindow(hwnd_));
     if (dpi_ <= 0)
         dpi_ = 96;

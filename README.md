@@ -49,6 +49,8 @@ Native C++17 / Win32, single portable exe. Runs without admin rights; FPS asks f
 
 Get the latest `LightAPM-v*-win64.zip` from [Releases](https://github.com/LightSuite/LightAPM/releases/latest), unzip and run `LightAPM.exe`.
 
+Or run `LightAPM-v*-Setup-win64.exe` for a per-user install (no admin rights) with optional Desktop and Start menu shortcuts; uninstall it from Settings > Apps and your settings and history are kept.
+
 ## Usage
 
 - Run `LightAPM.exe` (`--minimized` tray, `--quit` closes). Closing the window hides it to the tray.

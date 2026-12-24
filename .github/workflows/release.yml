@@ -62,10 +62,16 @@ jobs:
           }
           "$(Get-Sha256 $zip)  $zip" | Set-Content "$zip.sha256" -Encoding ASCII
           "zip=$(Get-Sha256 $zip)"
+          $setup = "LightAPM-v$version-Setup-win64.exe"
+          Copy-Item build\LightAPM-Setup.exe $setup -Force
+          "$(Get-Sha256 $setup)  $setup" | Set-Content "$setup.sha256" -Encoding ASCII
+          "setup=$(Get-Sha256 $setup)"
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: LightAPM-v*-win64.zip
+          subject-path: |
+            LightAPM-v*-win64.zip
+            LightAPM-v*-Setup-win64.exe
       - name: Create GitHub release
         shell: pwsh
         env:
@@ -74,5 +80,6 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $tag = "${{ github.ref_name }}"
           $zip = Get-ChildItem 'LightAPM-v*-win64.zip' | Select-Object -First 1 -ExpandProperty Name
-          gh release create $tag $zip "$zip.sha256" --repo "${{ github.repository }}" --title "LightAPM $tag" --generate-notes
+          $setup = Get-ChildItem 'LightAPM-v*-Setup-win64.exe' | Select-Object -First 1 -ExpandProperty Name
+          gh release create $tag $zip "$zip.sha256" $setup "$setup.sha256" --repo "${{ github.repository }}" --title "LightAPM $tag" --generate-notes
           if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }

@@ -1,0 +1,3 @@
+#include <winresrc.h>
+
+101 RCDATA "..\\..\\build\\LightAPM.exe"
