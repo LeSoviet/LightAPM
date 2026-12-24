@@ -414,6 +414,7 @@ static void test_settings_parse_and_clamp()
     CHECK(defaults.overlay_opacity == 85);
     CHECK(defaults.overlay_scale == 100);
     CHECK(defaults.overlay_anchor == kOverlayAnchorTopRight);
+    CHECK(defaults.session_idle_seconds == kSessionIdleSecondsDefault);
     CHECK(!overlay_position_is_set(defaults));
 
     const std::string text =
@@ -433,6 +434,7 @@ static void test_settings_parse_and_clamp()
         "overlay_anchor=7\r\n"
         "overlay_x=120\r\n"
         "overlay_y=not-a-number\r\n"
+        "session_idle_seconds=5\r\n"
         "unknown_key=whatever\r\n";
     AppSettings parsed = settings_from_text(text);
     CHECK(!parsed.count_keyboard);
@@ -456,6 +458,7 @@ static void test_settings_parse_and_clamp()
     CHECK(parsed.overlay_opacity == kOverlayOpacityMin);
     CHECK(parsed.overlay_scale == kOverlayScaleMax);
     CHECK(parsed.overlay_anchor == kOverlayAnchorBottomRight);
+    CHECK(parsed.session_idle_seconds == kSessionIdleSecondsMin);
     CHECK(!overlay_position_is_set(parsed));
 
     AppSettings with_position = defaults;
@@ -492,6 +495,7 @@ static void test_settings_parse_and_clamp()
     CHECK(roundtrip.overlay_anchor == full.overlay_anchor);
     CHECK(roundtrip.overlay_x == full.overlay_x);
     CHECK(roundtrip.overlay_y == full.overlay_y);
+    CHECK(roundtrip.session_idle_seconds == full.session_idle_seconds);
 
     AppSettings anchored = defaults;
     anchored.overlay_anchor = kOverlayAnchorBottomLeft;
@@ -525,6 +529,7 @@ static void test_history_text()
 {
     SessionRecord record;
     CHECK(!history_line_parse("1,2,3", record));
+    CHECK(!history_line_parse("9007199254740992,1,1,1,1,1", record));
     CHECK(!history_line_parse("1,2,3,4,5,6,7,8,9,10,11,12,13,14", record));
     CHECK(!history_line_parse("1,2,-3,4,5,6", record));
     CHECK(!history_line_parse("1,2,3,4,5,x", record));

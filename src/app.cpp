@@ -59,6 +59,26 @@ std::wstring fps_start_error_text(DWORD error)
            std::to_wstring(error) + L").";
 }
 
+bool overlay_uses_hardware(const OverlayLayout& layout)
+{
+    for (OverlayItem item : layout.order) {
+        if (!overlay_item_enabled(layout, item))
+            continue;
+        switch (item) {
+        case OverlayItem::CpuUsage:
+        case OverlayItem::GpuUsage:
+        case OverlayItem::RamUsage:
+        case OverlayItem::VramUsage:
+        case OverlayItem::CpuTemp:
+        case OverlayItem::GpuTemp:
+            return true;
+        default:
+            break;
+        }
+    }
+    return false;
+}
+
 bool relaunch_as_admin(bool minimized, DWORD* out_error)
 {
     const std::wstring exe = executable_path();
@@ -247,6 +267,10 @@ void App::shutdown()
     overlay_.destroy();
     if (main_window_.hwnd())
         main_window_.destroy();
+    if (icon_small_) {
+        DestroyIcon(icon_small_);
+        icon_small_ = nullptr;
+    }
 }
 
 void App::request_quit()
@@ -441,8 +465,8 @@ void App::accumulate_session_temps()
 {
     if (!session_active_ || paused_)
         return;
-    /* Ignore the long idle tail before the 90 s auto-end so the session
-       average reflects active play, not idle time after the last action. */
+    /* Ignore the idle tail before the auto-end so the session average
+       reflects active play, not idle time after the last action. */
     if (session_now_ms_ - last_action_session_ms_ > 10000)
         return;
     if (hardware_.cpu_temp_available && hardware_.cpu_temp_deci_c > 0) {
@@ -508,7 +532,9 @@ void App::tick()
 
         if (session_active_) {
             session_now_ms_ += delta;
-            if (session_now_ms_ - last_action_session_ms_ >= kSessionIdleTimeoutMs) {
+            const int64_t idle_timeout_ms =
+                static_cast<int64_t>(settings_.session_idle_seconds) * 1000;
+            if (session_now_ms_ - last_action_session_ms_ >= idle_timeout_ms) {
                 stats_ = engine_.stats();
                 archive_current();
                 clear_session_state();
@@ -571,6 +597,10 @@ void App::tick()
     if (last_ui_refresh_ms_ == 0 || wall - last_ui_refresh_ms_ >= kUiRefreshIntervalMs) {
         last_ui_refresh_ms_ = wall;
         update_fps();
+        const bool hardware_needed =
+            main_window_.is_visible() || session_active_ ||
+            (settings_.overlay_visible && overlay_uses_hardware(settings_.overlay_layout));
+        hardware_monitor_set_active(hardware_needed);
         hardware_ = hardware_monitor_read();
         accumulate_session_temps();
         refresh_ui();
@@ -896,6 +926,28 @@ void App::set_overlay_position(int x, int y)
     save_settings_now();
 }
 
+void App::set_session_idle_seconds(int seconds)
+{
+    const int value = std::clamp(seconds, kSessionIdleSecondsMin, kSessionIdleSecondsMax);
+    if (value == settings_.session_idle_seconds)
+        return;
+    settings_.session_idle_seconds = value;
+    save_settings_now();
+    refresh_ui();
+    main_window_.refresh();
+}
+
+void App::remove_history_entry(size_t index)
+{
+    if (index >= history_.size() || history_entry_is_live(index))
+        return;
+    history_.erase(history_.begin() + static_cast<ptrdiff_t>(index));
+    if (storage_ok_)
+        storage_save_history(storage_, history_);
+    refresh_ui();
+    main_window_.refresh();
+}
+
 void App::clear_history()
 {
     history_.clear();
@@ -913,6 +965,7 @@ void App::show_main()
     if (!main_window_.hwnd())
         return;
     main_window_.show();
+    hardware_monitor_set_active(true);
     refresh_ui();
 }
 
@@ -943,6 +996,7 @@ void App::on_session_end()
 
 void App::on_taskbar_created()
 {
+    tray_.remove();
     update_tooltip(true);
 }
 

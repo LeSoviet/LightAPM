@@ -46,37 +46,37 @@ bool Canvas::begin(HDC target, int width, int height, COLORREF background, int d
     if (width <= 0 || height <= 0)
         return false;
 
-    cleanup();
     target_ = target;
-    w_ = width;
-    h_ = height;
     dpi_ = dpi > 0 ? dpi : 96;
-
-    dc_ = CreateCompatibleDC(target);
-    if (!dc_)
-        return false;
-
-    BITMAPINFO info{};
-    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    info.bmiHeader.biWidth = w_;
-    info.bmiHeader.biHeight = -h_;
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    info.bmiHeader.biCompression = BI_RGB;
-
-    void* bits = nullptr;
-    bitmap_ = CreateDIBSection(target, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
-    if (!bitmap_) {
+    if (!dc_ || w_ != width || h_ != height) {
         cleanup();
-        return false;
-    }
-    pixels_ = static_cast<uint32_t*>(bits);
-    old_bitmap_ = SelectObject(dc_, bitmap_);
-    text_target_ = text_create_render_target(dc_, w_, h_);
+        w_ = width;
+        h_ = height;
 
-    const uint32_t value = pixel_value(background);
-    for (int i = 0; i < w_ * h_; ++i)
-        pixels_[i] = value;
+        dc_ = CreateCompatibleDC(target);
+        if (!dc_)
+            return false;
+
+        BITMAPINFO info{};
+        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth = w_;
+        info.bmiHeader.biHeight = -h_;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+
+        void* bits = nullptr;
+        bitmap_ = CreateDIBSection(target, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!bitmap_) {
+            cleanup();
+            return false;
+        }
+        pixels_ = static_cast<uint32_t*>(bits);
+        old_bitmap_ = SelectObject(dc_, bitmap_);
+        text_target_ = text_create_render_target(dc_, w_, h_);
+    }
+
+    std::fill(pixels_, pixels_ + static_cast<size_t>(w_) * h_, pixel_value(background));
     return true;
 }
 
@@ -88,7 +88,7 @@ void Canvas::end(int x, int y)
     }
     GdiFlush();
     BitBlt(target_, x, y, w_, h_, dc_, 0, 0, SRCCOPY);
-    cleanup();
+    target_ = nullptr;
 }
 
 void Canvas::discard()
@@ -107,11 +107,9 @@ void Canvas::fill_rect(int l, int t, int r, int b, COLORREF color)
 
     GdiFlush();
     const uint32_t value = pixel_value(color);
-    for (int y = t; y < b; ++y) {
-        uint32_t* row = pixels_ + y * w_;
-        for (int x = l; x < r; ++x)
-            row[x] = value;
-    }
+    for (int y = t; y < b; ++y)
+        std::fill(pixels_ + static_cast<size_t>(y) * w_ + l,
+                  pixels_ + static_cast<size_t>(y) * w_ + r, value);
 }
 
 void Canvas::round_fill(int l, int t, int r, int b, int radius, COLORREF color)
@@ -136,35 +134,47 @@ void Canvas::round_fill(int l, int t, int r, int b, int radius, COLORREF color)
     const int x0 = std::max(l, 0);
     const int x1 = std::min(r, w_);
 
+    const uint32_t solid = (static_cast<uint32_t>(cr) << 16) |
+                           (static_cast<uint32_t>(cg) << 8) |
+                           static_cast<uint32_t>(cb);
+    const int corner_left = l + radius;
+    const int corner_right = r - radius;
+    const double radius_sq = static_cast<double>(radius) * radius;
     for (int y = y0; y < y1; ++y) {
+        uint32_t* row = pixels_ + static_cast<size_t>(y) * w_;
+        const int cy = y < t + radius ? t + radius : (y >= b - radius ? b - radius : -1);
+        if (cy < 0) {
+            std::fill(row + x0, row + x1, solid);
+            continue;
+        }
+        const int mid_l = std::max(x0, std::min(corner_left, x1));
+        const int mid_r = std::max(mid_l, std::min(corner_right, x1));
+        if (mid_r > mid_l)
+            std::fill(row + mid_l, row + mid_r, solid);
         for (int x = x0; x < x1; ++x) {
-            const int cx = x < l + radius ? l + radius : (x >= r - radius ? r - radius : -1);
-            const int cy = y < t + radius ? t + radius : (y >= b - radius ? b - radius : -1);
-            int cover = 16;
-            if (cx >= 0 && cy >= 0) {
-                cover = 0;
-                for (int i = 0; i < 4; ++i) {
-                    for (int j = 0; j < 4; ++j) {
-                        const double dx = x + (i + 0.5) / 4.0 - cx;
-                        const double dy = y + (j + 0.5) / 4.0 - cy;
-                        if (dx * dx + dy * dy <= static_cast<double>(radius) * radius)
-                            ++cover;
-                    }
+            if (x >= mid_l && x < mid_r)
+                continue;
+            const int cx = x < corner_left ? corner_left : corner_right;
+            int cover = 0;
+            for (int i = 0; i < 4; ++i) {
+                for (int j = 0; j < 4; ++j) {
+                    const double dx = x + (i + 0.5) / 4.0 - cx;
+                    const double dy = y + (j + 0.5) / 4.0 - cy;
+                    if (dx * dx + dy * dy <= radius_sq)
+                        ++cover;
                 }
             }
             if (cover == 16) {
-                pixels_[y * w_ + x] = (static_cast<uint32_t>(cr) << 16) |
-                                      (static_cast<uint32_t>(cg) << 8) |
-                                      static_cast<uint32_t>(cb);
+                row[x] = solid;
                 continue;
             }
-            const uint32_t old = pixels_[y * w_ + x];
+            const uint32_t old = row[x];
             const int nr = (cr * cover + static_cast<int>((old >> 16) & 255) * (16 - cover)) / 16;
             const int ng = (cg * cover + static_cast<int>((old >> 8) & 255) * (16 - cover)) / 16;
             const int nb = (cb * cover + static_cast<int>(old & 255) * (16 - cover)) / 16;
-            pixels_[y * w_ + x] = (static_cast<uint32_t>(nr) << 16) |
-                                  (static_cast<uint32_t>(ng) << 8) |
-                                  static_cast<uint32_t>(nb);
+            row[x] = (static_cast<uint32_t>(nr) << 16) |
+                     (static_cast<uint32_t>(ng) << 8) |
+                     static_cast<uint32_t>(nb);
         }
     }
 }

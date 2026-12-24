@@ -61,6 +61,10 @@ public:
     const ApmStats& stats() const { return stats_; }
     const std::deque<int>& samples() const { return engine_.samples(); }
     const std::vector<SessionRecord>& history() const { return history_; }
+    bool history_entry_is_live(size_t index) const
+    {
+        return active_row_in_history_ && index + 1 == history_.size();
+    }
     bool paused() const { return paused_; }
     bool session_active() const { return session_active_; }
     bool has_archived_history() const
@@ -94,6 +98,8 @@ public:
     void set_overlay_anchor(int anchor);
     void cycle_overlay_anchor();
     void set_overlay_position(int x, int y);
+    void set_session_idle_seconds(int seconds);
+    void remove_history_entry(size_t index);
     void clear_history();
 
 private:

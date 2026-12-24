@@ -1,6 +1,8 @@
 #include "storage.h"
 
+#include <algorithm>
 #include <cwchar>
+#include <vector>
 
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -17,12 +19,20 @@ const wchar_t* const kRunValue = L"LightAPM";
 
 std::wstring current_exe_path()
 {
-    std::wstring buffer(32768, L'\0');
-    DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
-    if (length == 0 || length >= buffer.size())
-        return std::wstring();
-    buffer.resize(length);
-    return buffer;
+    std::wstring buffer(1024, L'\0');
+    for (;;) {
+        const DWORD length =
+            GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (length == 0)
+            return std::wstring();
+        if (length < buffer.size()) {
+            buffer.resize(length);
+            return buffer;
+        }
+        if (buffer.size() >= 32768)
+            return std::wstring();
+        buffer.resize(std::min<size_t>(buffer.size() * 2, 32768));
+    }
 }
 
 std::wstring startup_command()
@@ -64,7 +74,8 @@ bool read_text_file(const std::wstring& path, std::string& out)
 
 bool write_text_file_atomic(const std::wstring& path, const std::string& content)
 {
-    const std::wstring temp_path = path + L".tmp";
+    const std::wstring temp_path =
+        path + L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
     HANDLE file = CreateFileW(temp_path.c_str(), GENERIC_WRITE, 0, nullptr,
                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE)
@@ -82,6 +93,8 @@ bool write_text_file_atomic(const std::wstring& path, const std::string& content
         }
         offset += written;
     }
+    if (ok)
+        ok = FlushFileBuffers(file) != FALSE;
     CloseHandle(file);
 
     if (!ok) {
@@ -150,12 +163,20 @@ bool startup_is_enabled()
     if (expected.empty())
         return false;
 
-    wchar_t value[2048] = L"";
-    DWORD bytes = sizeof(value);
-    if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ, nullptr,
-                     value, &bytes) != ERROR_SUCCESS)
+    DWORD bytes = 0;
+    LSTATUS status = RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ,
+                                  nullptr, nullptr, &bytes);
+    if (status != ERROR_SUCCESS && status != ERROR_MORE_DATA)
         return false;
-    return _wcsicmp(value, expected.c_str()) == 0;
+    if (bytes < sizeof(wchar_t))
+        return false;
+    std::vector<wchar_t> value(bytes / sizeof(wchar_t) + 1, L'\0');
+    DWORD size = static_cast<DWORD>(value.size() * sizeof(wchar_t));
+    status = RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunValue, RRF_RT_REG_SZ, nullptr,
+                          value.data(), &size);
+    if (status != ERROR_SUCCESS)
+        return false;
+    return _wcsicmp(value.data(), expected.c_str()) == 0;
 }
 
 bool startup_set(bool enabled)

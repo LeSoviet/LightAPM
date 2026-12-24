@@ -557,13 +557,31 @@ void Overlay::render()
                                           UINT format, COLORREF color, int base_alpha) {
                 if (value.empty())
                     return;
-                std::memset(mask_bits, 0,
-                            static_cast<size_t>(pixel_width) * pixel_height * 4);
-                GdiFlush();
                 RECT rect{ static_cast<LONG>(std::lround(left)),
                            static_cast<LONG>(std::lround(top)),
                            static_cast<LONG>(std::lround(left + width)),
                            static_cast<LONG>(std::lround(top + height)) };
+                const int margin_x =
+                    outline_radius + static_cast<int>(std::ceil(24.0f * scale));
+                const int margin_y =
+                    outline_radius + static_cast<int>(std::ceil(8.0f * scale));
+                const int clear_left =
+                    std::clamp(static_cast<int>(rect.left) - margin_x, 0, pixel_width);
+                const int clear_top =
+                    std::clamp(static_cast<int>(rect.top) - margin_y, 0, pixel_height);
+                const int clear_right =
+                    std::clamp(static_cast<int>(rect.right) + margin_x, 0, pixel_width);
+                const int clear_bottom =
+                    std::clamp(static_cast<int>(rect.bottom) + margin_y, 0, pixel_height);
+                if (clear_right <= clear_left || clear_bottom <= clear_top)
+                    return;
+                uint32_t* mask = static_cast<uint32_t*>(mask_bits);
+                const size_t clear_bytes =
+                    static_cast<size_t>(clear_right - clear_left) * sizeof(uint32_t);
+                for (int py = clear_top; py < clear_bottom; ++py)
+                    std::memset(mask + static_cast<size_t>(py) * pixel_width + clear_left,
+                                0, clear_bytes);
+                GdiFlush();
                 text_draw(text_target, mask_dc, pixel_width, pixel_height, font, value,
                           rect, format, RGB(255, 255, 255));
                 GdiFlush();
@@ -575,7 +593,6 @@ void Overlay::render()
                 const int cg = GetGValue(color);
                 const int cb = GetBValue(color);
                 uint32_t* dest = static_cast<uint32_t*>(bits);
-                const uint32_t* mask = static_cast<const uint32_t*>(mask_bits);
                 auto blend_pixel = [](uint32_t& pixel, int sr, int sg, int sb, int sa) {
                     const int inv = 255 - sa;
                     const int da = static_cast<int>((pixel >> 24) & 0xFF);
@@ -593,13 +610,14 @@ void Overlay::render()
                 };
 
                 const int r = outline_radius;
-                for (int py = 0; py < pixel_height; ++py) {
-                    for (int px = 0; px < pixel_width; ++px) {
+                for (int py = clear_top; py < clear_bottom; ++py) {
+                    for (int px = clear_left; px < clear_right; ++px) {
                         const int idx = py * pixel_width + px;
                         const int own = static_cast<int>((mask[idx] >> 16) & 0xFF);
                         int outline = own;
                         auto take = [&](int nx, int ny) {
-                            if (nx >= 0 && ny >= 0 && nx < pixel_width && ny < pixel_height) {
+                            if (nx >= clear_left && ny >= clear_top &&
+                                nx < clear_right && ny < clear_bottom) {
                                 const int c = static_cast<int>(
                                     (mask[ny * pixel_width + nx] >> 16) & 0xFF);
                                 if (c > outline)

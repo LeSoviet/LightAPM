@@ -40,8 +40,8 @@ Native C++17 / Win32, single portable exe. Runs without admin rights; FPS asks f
 - **Customizable overlay:** full-width single row or compact box panel, drag, anchor, opacity/size, click-through. Enable and drag-reorder any item: `APM`, CPU/GPU/RAM/VRAM usage, CPU/GPU temp, `FPS`, `Keys`, `Clicks`.
 - **Hardware monitor:** CPU/GPU temperatures + CPU/GPU/RAM/VRAM usage in the Hardware card and overlay. CPU temp uses PawnIO (AMD Zen / Intel) with HWiNFO, LibreHardwareMonitor/OpenHardwareMonitor WMI and ACPI fallbacks; `--` if no source exists.
 - **FPS:** foreground frame rate from ETW present events; first use asks for admin and installs the on-demand **LightAPM FPS** task.
-- **Main window:** APM graph, session totals, Hardware card, Overlay items editor, Records (best peak, CPU/GPU temp avg/max, 7-day chart) and options.
-- **Records:** live active session + 30 s checkpoints; auto-end after 90 s idle; stores CPU/GPU temperature average and maximum per session.
+- **Main window:** compact Overview card (APM, Actions, Keys, Clicks, Session), APM graph, Hardware card, Overlay items editor, Records summary and options.
+- **Automatic sessions + records:** sessions start with your first action and auto-save after a configurable idle timeout (default 90 s); live active session + 30 s checkpoints; stores CPU/GPU temperature average and maximum per session.
 - **Hotkeys:** `Ctrl+Shift+O` overlay · `Ctrl+Shift+R` end session · `Ctrl+Shift+P` pause · `Ctrl+Shift+C` click-through.
 - **Portable:** follows Windows theme, per-monitor DPI, single instance, data in `%APPDATA%\LightAPM`.
 
@@ -56,7 +56,7 @@ Get the latest `LightAPM-v*-win64.zip` from [Releases](https://github.com/LightS
 - FPS: accept the admin prompt once; later runs reuse the **LightAPM FPS** task. Tray **Show FPS counter** toggles it.
 - CPU temp: PawnIO installs silently on elevated start or via tray **Install CPU sensor driver (PawnIO)** (UAC); remove it in Settings > Apps.
 - **Click-through** (`Ctrl+Shift+C`, the main window button or tray) passes mouse input to the game; right-click the overlay opens the main window.
-- **End session** saves any session with an action; otherwise sessions save after 90 s idle or on quit. **Clear** deletes saved records.
+- Sessions save automatically after idle (configurable in **Options**), on quit/tray `End session`, or with `Ctrl+Shift+R`; **Records** shows best peak, CPU/GPU temps and 7-day activity.
 
 ## Compatibility
 

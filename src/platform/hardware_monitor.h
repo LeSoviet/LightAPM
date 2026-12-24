@@ -39,4 +39,5 @@ struct HardwareReading {
 bool hardware_monitor_start();
 void hardware_monitor_stop();
 bool hardware_monitor_active();
+void hardware_monitor_set_active(bool active);
 HardwareReading hardware_monitor_read();

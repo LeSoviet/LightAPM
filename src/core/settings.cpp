@@ -96,6 +96,8 @@ void settings_clamp(AppSettings& settings)
     settings.overlay_opacity = std::clamp(settings.overlay_opacity, kOverlayOpacityMin, kOverlayOpacityMax);
     settings.overlay_scale = std::clamp(settings.overlay_scale, kOverlayScaleMin, kOverlayScaleMax);
     settings.overlay_anchor = std::clamp(settings.overlay_anchor, kOverlayAnchorFree, kOverlayAnchorBottomRight);
+    settings.session_idle_seconds = std::clamp(settings.session_idle_seconds,
+                                              kSessionIdleSecondsMin, kSessionIdleSecondsMax);
     if ((settings.overlay_x == kOverlayPosUnset) != (settings.overlay_y == kOverlayPosUnset)) {
         settings.overlay_x = kOverlayPosUnset;
         settings.overlay_y = kOverlayPosUnset;
@@ -180,6 +182,9 @@ AppSettings settings_from_text(const std::string& text)
         } else if (key == "overlay_y") {
             if (parse_int(value, number))
                 settings.overlay_y = number;
+        } else if (key == "session_idle_seconds") {
+            if (parse_int(value, number))
+                settings.session_idle_seconds = number;
         }
     }
 
@@ -231,6 +236,8 @@ std::string settings_to_text(const AppSettings& settings)
     out += std::to_string(settings.overlay_scale);
     out += "\noverlay_anchor=";
     out += std::to_string(settings.overlay_anchor);
+    out += "\nsession_idle_seconds=";
+    out += std::to_string(settings.session_idle_seconds);
     if (settings.overlay_anchor == kOverlayAnchorFree && overlay_position_is_set(settings)) {
         out += "\noverlay_x=";
         out += std::to_string(settings.overlay_x);
@@ -277,7 +284,10 @@ bool history_line_parse(const std::string& line, SessionRecord& out)
     }
 
     const int64_t max_int = std::numeric_limits<int>::max();
+    const int64_t max_history_value = int64_t{ 1 } << 50;
     if (values[0] < 0 || values[1] < 0 || values[2] < 0 || values[3] < 0 ||
+        values[0] > max_history_value || values[1] > max_history_value ||
+        values[2] > max_history_value || values[3] > max_history_value ||
         values[4] < 0 || values[4] > max_int || values[5] < 0 || values[5] > max_int ||
         sustained10 < 0 || sustained10 > max_int || sustained60 < 0 || sustained60 > max_int)
         return false;

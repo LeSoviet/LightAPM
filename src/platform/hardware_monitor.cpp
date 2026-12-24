@@ -1,6 +1,7 @@
 #include "hardware_monitor.h"
 
 #include <algorithm>
+#include <string_view>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -340,6 +341,7 @@ public:
 
     void start();
     void sample(HardwareReading& out);
+    void reset_sample_baseline();
     void cleanup();
 
 private:
@@ -439,6 +441,12 @@ void HardwareCollector::start()
     init_pdh();
     if (!pdh_query_)
         next_pdh_retry_ms_ = now_monotonic() + kRetryPdhMs;
+}
+
+void HardwareCollector::reset_sample_baseline()
+{
+    have_cpu_times_ = false;
+    pdh_has_sample_ = false;
 }
 
 void HardwareCollector::sample(HardwareReading& out)
@@ -627,16 +635,22 @@ bool HardwareCollector::read_gpu_usage(int& percent_out)
             continue;
         /* Instances are pid_<pid>_luid_<hi>_<lo>_phys_<n>_eng_<n>_engtype_<name>.
            Sum each engine across processes, then report the busiest engine. */
-        std::wstring name(item.szName);
-        std::wstring key = name;
-        if (name.rfind(L"pid_", 0) == 0) {
+        const wchar_t* raw = item.szName;
+        const size_t length = wcslen(raw);
+        const std::wstring_view name(raw, length);
+        std::wstring key;
+        if (name.substr(0, 4) == L"pid_") {
             const size_t after_pid = name.find(L'_', 4);
-            if (after_pid != std::wstring::npos) {
+            if (after_pid != std::wstring_view::npos) {
                 const size_t engtype = name.find(L"_engtype_", after_pid + 1);
-                key = engtype == std::wstring::npos
-                          ? name.substr(after_pid + 1)
-                          : name.substr(after_pid + 1, engtype - (after_pid + 1));
+                const size_t key_length =
+                    engtype == std::wstring_view::npos ? length : engtype;
+                key.assign(raw + after_pid + 1, key_length - (after_pid + 1));
+            } else {
+                key.assign(raw, length);
             }
+        } else {
+            key.assign(raw, length);
         }
         per_engine[key] += value;
     }
@@ -1118,17 +1132,27 @@ HardwareReading g_snapshot;
 HANDLE g_thread = nullptr;
 HANDLE g_stop_event = nullptr;
 std::atomic<bool> g_running{ false };
+std::atomic<bool> g_active{ true };
 
 DWORD WINAPI monitor_worker(LPVOID)
 {
     HardwareCollector collector;
     collector.start();
+    bool was_active = true;
     for (;;) {
-        HardwareReading reading;
-        collector.sample(reading);
-        {
-            std::lock_guard<std::mutex> lock(g_snapshot_mutex);
-            g_snapshot = reading;
+        if (g_active.load(std::memory_order_relaxed)) {
+            if (!was_active) {
+                collector.reset_sample_baseline();
+                was_active = true;
+            }
+            HardwareReading reading;
+            collector.sample(reading);
+            {
+                std::lock_guard<std::mutex> lock(g_snapshot_mutex);
+                g_snapshot = reading;
+            }
+        } else {
+            was_active = false;
         }
         if (WaitForSingleObject(g_stop_event, kHardwarePollMs) == WAIT_OBJECT_0)
             break;
@@ -1176,6 +1200,11 @@ void hardware_monitor_stop()
 bool hardware_monitor_active()
 {
     return g_running.load();
+}
+
+void hardware_monitor_set_active(bool active)
+{
+    g_active.store(active, std::memory_order_relaxed);
 }
 
 HardwareReading hardware_monitor_read()

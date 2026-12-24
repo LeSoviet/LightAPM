@@ -17,6 +17,9 @@ constexpr int kOverlayOpacityMin = 35;
 constexpr int kOverlayOpacityMax = 100;
 constexpr int kOverlayScaleMin = 75;
 constexpr int kOverlayScaleMax = 150;
+constexpr int kSessionIdleSecondsDefault = 90;
+constexpr int kSessionIdleSecondsMin = 15;
+constexpr int kSessionIdleSecondsMax = 600;
 constexpr size_t kMaxHistoryEntries = 100;
 
 struct AppSettings {
@@ -32,6 +35,7 @@ struct AppSettings {
     int overlay_anchor = kOverlayAnchorTopRight;
     int overlay_x = kOverlayPosUnset;
     int overlay_y = kOverlayPosUnset;
+    int session_idle_seconds = kSessionIdleSecondsDefault;
 };
 
 struct SessionRecord {

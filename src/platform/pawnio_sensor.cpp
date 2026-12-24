@@ -200,6 +200,30 @@ bool write_resource_to_file(int id, const std::wstring& path)
     return true;
 }
 
+bool file_matches_resource(int id, const std::wstring& path)
+{
+    const void* data = nullptr;
+    DWORD size = 0;
+    if (!load_resource(id, data, size))
+        return false;
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    LARGE_INTEGER file_size{};
+    bool ok = GetFileSizeEx(file, &file_size) &&
+              file_size.QuadPart == static_cast<LONGLONG>(size);
+    std::vector<unsigned char> buffer;
+    if (ok) {
+        buffer.resize(size);
+        DWORD read = 0;
+        ok = ReadFile(file, buffer.data(), size, &read, nullptr) && read == size &&
+             std::memcmp(buffer.data(), data, size) == 0;
+    }
+    CloseHandle(file);
+    return ok;
+}
+
 bool run_installer(const std::wstring& path, bool elevate, std::wstring* error)
 {
     DWORD exit_code = 1;
@@ -278,9 +302,16 @@ bool install_driver_impl(bool allow_elevate, std::wstring* error)
             *error = L"Could not locate the temporary folder.";
         return false;
     }
-    const std::wstring path = std::wstring(temp_dir, length) + L"LightAPM-PawnIO_setup-" +
-                              std::to_wstring(GetCurrentProcessId()) + L".exe";
-    if (!write_resource_to_file(kResourcePawnIoSetup, path)) {
+    wchar_t temp_file[MAX_PATH] = {};
+    if (!GetTempFileNameW(temp_dir, L"LAPM", 0, temp_file)) {
+        if (error)
+            *error = L"Could not extract the PawnIO installer.";
+        return false;
+    }
+    const std::wstring path = temp_file;
+    if (!write_resource_to_file(kResourcePawnIoSetup, path) ||
+        !file_matches_resource(kResourcePawnIoSetup, path)) {
+        DeleteFileW(path.c_str());
         if (error)
             *error = L"Could not extract the PawnIO installer.";
         return false;

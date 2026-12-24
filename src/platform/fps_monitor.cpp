@@ -1,6 +1,7 @@
 #include "fps_monitor.h"
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -102,7 +103,7 @@ bool is_windows_11_or_greater()
 }
 
 struct SharedState {
-    std::mutex mutex;
+    std::timed_mutex mutex;
     std::atomic<uint32_t> target_pid{ 0 };
     FpsStampRing runtime_start;
     FpsStampRing runtime_stop;
@@ -242,7 +243,7 @@ VOID WINAPI event_record_callback(PEVENT_RECORD record)
     if (ts == 0)
         return;
 
-    std::lock_guard<std::mutex> lock(g_shared.mutex);
+    std::lock_guard<std::timed_mutex> lock(g_shared.mutex);
     if (g_shared.target_pid.load(std::memory_order_relaxed) != target)
         return;
     if (stream == 2) {
@@ -307,7 +308,11 @@ bool fps_monitor_start()
     g_kernel_dedup_ticks = g_qpc_freq / 500; // 2 ms
 
     {
-        std::lock_guard<std::mutex> lock(g_shared.mutex);
+        std::unique_lock<std::timed_mutex> lock(g_shared.mutex, std::defer_lock);
+        if (!lock.try_lock_for(std::chrono::milliseconds(50))) {
+            g_last_error = ERROR_GEN_FAILURE;
+            return false;
+        }
         g_shared.target_pid.store(0, std::memory_order_relaxed);
         g_shared.runtime_start.clear();
         g_shared.runtime_stop.clear();
@@ -448,12 +453,14 @@ void fps_monitor_stop()
     g_session = 0;
     g_running = false;
     {
-        std::lock_guard<std::mutex> lock(g_shared.mutex);
-        g_shared.target_pid.store(0, std::memory_order_relaxed);
-        g_shared.runtime_start.clear();
-        g_shared.runtime_stop.clear();
-        g_shared.kernel.clear();
-        g_shared.last_kernel_ts = 0;
+        std::unique_lock<std::timed_mutex> lock(g_shared.mutex, std::defer_lock);
+        if (lock.try_lock_for(std::chrono::milliseconds(50))) {
+            g_shared.target_pid.store(0, std::memory_order_relaxed);
+            g_shared.runtime_start.clear();
+            g_shared.runtime_stop.clear();
+            g_shared.kernel.clear();
+            g_shared.last_kernel_ts = 0;
+        }
     }
 }
 
@@ -473,7 +480,9 @@ void fps_monitor_set_target(std::uint32_t pid)
         return;
     if (g_shared.target_pid.load(std::memory_order_relaxed) == pid)
         return;
-    std::lock_guard<std::mutex> lock(g_shared.mutex);
+    std::unique_lock<std::timed_mutex> lock(g_shared.mutex, std::defer_lock);
+    if (!lock.try_lock_for(std::chrono::milliseconds(1)))
+        return;
     if (g_shared.target_pid.load(std::memory_order_relaxed) == pid)
         return;
     g_shared.runtime_start.clear();
@@ -493,7 +502,9 @@ FpsReading fps_monitor_read()
         return reading;
     const uint64_t now = static_cast<uint64_t>(counter.QuadPart);
 
-    std::lock_guard<std::mutex> lock(g_shared.mutex);
+    std::unique_lock<std::timed_mutex> lock(g_shared.mutex, std::defer_lock);
+    if (!lock.try_lock_for(std::chrono::milliseconds(1)))
+        return reading;
     if (g_shared.target_pid.load(std::memory_order_relaxed) == 0)
         return reading;
 

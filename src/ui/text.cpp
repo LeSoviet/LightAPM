@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
+#include <vector>
 
 #include <initguid.h>
 #include <dwrite.h>
@@ -13,6 +15,17 @@ IDWriteFactory* g_factory = nullptr;
 IDWriteGdiInterop* g_gdi_interop = nullptr;
 IDWriteFontCollection* g_font_collection = nullptr;
 IDWriteRenderingParams* g_rendering_params = nullptr;
+
+struct TextFormatEntry {
+    std::wstring face;
+    float pixel_size = 0.0f;
+    int weight = 400;
+    DWRITE_TEXT_ALIGNMENT horizontal = DWRITE_TEXT_ALIGNMENT_LEADING;
+    DWRITE_PARAGRAPH_ALIGNMENT vertical = DWRITE_PARAGRAPH_ALIGNMENT_NEAR;
+    IDWriteTextFormat* format = nullptr;
+};
+
+std::vector<TextFormatEntry> g_text_formats;
 
 bool family_available(const wchar_t* face)
 {
@@ -43,6 +56,29 @@ bool create_text_format(const UiFont& font, DWRITE_TEXT_ALIGNMENT horizontal,
     format->SetParagraphAlignment(vertical);
     *out = format;
     return true;
+}
+
+IDWriteTextFormat* get_text_format(const UiFont& font, DWRITE_TEXT_ALIGNMENT horizontal,
+                                   DWRITE_PARAGRAPH_ALIGNMENT vertical)
+{
+    for (const TextFormatEntry& entry : g_text_formats) {
+        if (entry.pixel_size == font.pixel_size && entry.weight == font.weight &&
+            entry.horizontal == horizontal && entry.vertical == vertical &&
+            entry.face == font.face)
+            return entry.format;
+    }
+    IDWriteTextFormat* format = nullptr;
+    if (!create_text_format(font, horizontal, vertical, &format))
+        return nullptr;
+    TextFormatEntry entry;
+    entry.face = font.face;
+    entry.pixel_size = font.pixel_size;
+    entry.weight = font.weight;
+    entry.horizontal = horizontal;
+    entry.vertical = vertical;
+    entry.format = format;
+    g_text_formats.push_back(std::move(entry));
+    return format;
 }
 
 class BitmapTextRenderer : public IDWriteTextRenderer {
@@ -165,9 +201,18 @@ bool text_init()
 
 void text_shutdown()
 {
+    for (TextFormatEntry& entry : g_text_formats) {
+        if (entry.format)
+            entry.format->Release();
+    }
+    g_text_formats.clear();
     if (g_rendering_params) {
         g_rendering_params->Release();
         g_rendering_params = nullptr;
+    }
+    if (g_font_collection) {
+        g_font_collection->Release();
+        g_font_collection = nullptr;
     }
     if (g_gdi_interop) {
         g_gdi_interop->Release();
@@ -177,7 +222,6 @@ void text_shutdown()
         g_factory->Release();
         g_factory = nullptr;
     }
-    g_font_collection = nullptr;
 }
 
 UiFont make_ui_font(int logical_px, int weight, const wchar_t* preferred_face, int dpi)
@@ -245,15 +289,14 @@ void text_draw(IDWriteBitmapRenderTarget* target, HDC canvas_dc, int canvas_widt
                                                     ? DWRITE_PARAGRAPH_ALIGNMENT_CENTER
                                                     : DWRITE_PARAGRAPH_ALIGNMENT_NEAR;
 
-    IDWriteTextFormat* text_format = nullptr;
-    if (!create_text_format(font, horizontal, vertical, &text_format))
+    IDWriteTextFormat* text_format = get_text_format(font, horizontal, vertical);
+    if (!text_format)
         return;
 
     IDWriteTextLayout* layout = nullptr;
     const HRESULT hr = g_factory->CreateTextLayout(
         value.c_str(), static_cast<UINT32>(value.size()), text_format,
         static_cast<FLOAT>(layout_width), static_cast<FLOAT>(layout_height), &layout);
-    text_format->Release();
     if (FAILED(hr) || !layout)
         return;
 
@@ -304,9 +347,9 @@ SIZE text_measure(const UiFont& font, const std::wstring& value)
     if (!g_factory || value.empty())
         return size;
 
-    IDWriteTextFormat* text_format = nullptr;
-    if (!create_text_format(font, DWRITE_TEXT_ALIGNMENT_LEADING,
-                            DWRITE_PARAGRAPH_ALIGNMENT_NEAR, &text_format))
+    IDWriteTextFormat* text_format =
+        get_text_format(font, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    if (!text_format)
         return size;
 
     IDWriteTextLayout* layout = nullptr;
@@ -320,6 +363,5 @@ SIZE text_measure(const UiFont& font, const std::wstring& value)
         }
         layout->Release();
     }
-    text_format->Release();
     return size;
 }

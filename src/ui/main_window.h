@@ -10,7 +10,9 @@
 #endif
 #include <windows.h>
 
+#include "gfx.h"
 #include "overlay_layout.h"
+#include "session.h"
 #include "text.h"
 
 class App;
@@ -19,7 +21,7 @@ class MainWindow {
 public:
     static constexpr const wchar_t* kClassName = L"LightAPM.MainWindow";
     static constexpr int kLogicalWidth = 600;
-    static constexpr int kLogicalHeight = 894;
+    static constexpr int kLogicalHeight = 828;
 
     void create(App* app, HINSTANCE instance);
     void destroy();
@@ -49,9 +51,14 @@ private:
         ID_SLIDER_OPACITY,
         ID_SLIDER_SCALE,
         ID_OVERLAY_RESET,
+        ID_TAB_NOW,
+        ID_TAB_HISTORY,
+        ID_IDLE_TIMEOUT,
+        ID_HISTORY_DELETE,
         ID_OVERLAY_TOGGLE_BASE = 100,
         ID_OVERLAY_UP_BASE = 130,
         ID_OVERLAY_DOWN_BASE = 160,
+        ID_HISTORY_ROW_BASE = 200,
         ID_COUNT
     };
 
@@ -80,6 +87,7 @@ private:
         int opacity = 0;
         int scale = 0;
         int anchor = 0;
+        int idle_seconds = 0;
         bool dark = false;
         COLORREF accent = 0;
         size_t history_size = 0;
@@ -111,6 +119,13 @@ private:
     LRESULT handle(UINT msg, WPARAM wparam, LPARAM lparam);
 
     int s(int logical) const { return MulDiv(logical, dpi_, 96); }
+    int history_row_height() const { return s(52); }
+    int history_row_gap() const { return s(4); }
+    int history_rows_top() const { return rc_history_list_.top + s(40); }
+    int history_row_right() const { return rc_history_list_.right - s(14) - s(16); }
+    int history_max_scroll() const;
+    int history_selection() const;
+    void clamp_history_state();
     void layout();
     void recreate_fonts();
     void destroy_fonts();
@@ -130,6 +145,7 @@ private:
 
     App* app_ = nullptr;
     HWND hwnd_ = nullptr;
+    Canvas canvas_;
     int dpi_ = 96;
     bool mouse_tracking_ = false;
     int hover_id_ = ID_NONE;
@@ -139,8 +155,13 @@ private:
     int drag_overlay_target_ = -1;
     int drag_overlay_start_y_ = 0;
     bool drag_overlay_active_ = false;
+    bool show_history_ = false;
+    int history_scroll_ = 0;
+    int history_visible_rows_ = 1;
+    int selected_history_index_ = -1;
     bool has_draw_state_ = false;
     DrawState last_draw_state_;
+    mutable RecordsSummary last_records_summary_;
 
     UiFont font_big_;
     UiFont font_record_;
@@ -153,14 +174,12 @@ private:
     UiFont font_value_;
     UiFont font_hero_stat_;
 
-    RECT rc_status_{};
     RECT rc_hero_{};
     RECT rc_graph_{};
     RECT rc_plot_{};
     RECT rc_hardware_{};
-    RECT rc_stat_[4]{};
-    RECT rc_reset_{};
-    RECT rc_pause_{};
+    RECT rc_tab_now_{};
+    RECT rc_tab_history_{};
     RECT rc_anchor_{};
     RECT rc_overlay_{};
     RECT rc_overlay_box_{};
@@ -179,4 +198,10 @@ private:
     RECT rc_scale_track_{};
     RECT rc_opacity_hit_{};
     RECT rc_scale_hit_{};
+    RECT rc_idle_timeout_{};
+    RECT rc_history_summary_{};
+    RECT rc_history_list_{};
+    RECT rc_history_detail_{};
+    RECT rc_history_delete_{};
+    RECT rc_history_clear_{};
 };
