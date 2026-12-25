@@ -36,6 +36,7 @@ g++ %CXXFLAGS% -municode -mwindows -specs="%ROOT%\scripts\no-default-manifest.sp
   "src\ui\main_window.cpp" ^
   "src\ui\overlay.cpp" ^
   "src\ui\tray.cpp" ^
+  "src\ui\tray_panel.cpp" ^
   "build\LightAPM.res" ^
   -lgdiplus -ldwrite -lgdi32 -luser32 -lshell32 -ladvapi32 -lole32 -loleaut32 -luuid -lpdh -ldxgi
 if errorlevel 1 (popd & exit /b 1)
@@ -61,10 +62,13 @@ if errorlevel 1 (popd & exit /b 1)
 popd
 
 pushd "%ROOT%"
-g++ %CXXFLAGS% -municode -mwindows -static-libgcc -static-libstdc++ -o "build\LightAPM-Setup.exe" ^
+g++ %CXXFLAGS% -municode -mwindows -specs="%ROOT%\scripts\no-default-manifest.specs" -static-libgcc -static-libstdc++ -o "build\LightAPM-Setup.exe" ^
   "src\setup\setup.cpp" ^
+  "src\ui\theme.cpp" ^
+  "src\ui\text.cpp" ^
+  "src\ui\gfx.cpp" ^
   "build\LightAPM-Setup.res" ^
-  -lole32 -luuid -lshell32 -ladvapi32 -luser32 -lgdi32
+  -lgdiplus -ldwrite -lgdi32 -luser32 -lshell32 -ladvapi32 -lole32 -luuid
 if errorlevel 1 (popd & exit /b 1)
 popd
 

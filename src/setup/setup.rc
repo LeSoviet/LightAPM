@@ -1,3 +1,34 @@
-#include <winresrc.h>
+#include <windows.h>
+#include "app_version.h"
 
-101 RCDATA "..\\..\\build\\LightAPM.exe"
+101 ICON "../../resources/lightapm.ico"
+1 24 "setup.manifest"
+501 RCDATA "../../build/LightAPM.exe"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION LIGHTAPM_VERSION_MAJOR, LIGHTAPM_VERSION_MINOR, LIGHTAPM_VERSION_PATCH, 0
+PRODUCTVERSION LIGHTAPM_VERSION_MAJOR, LIGHTAPM_VERSION_MINOR, LIGHTAPM_VERSION_PATCH, 0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "LightAPM"
+            VALUE "FileDescription", "LightAPM Setup - installer and uninstaller"
+            VALUE "FileVersion", LIGHTAPM_VERSION_ANSI
+            VALUE "InternalName", "LightAPMSetup"
+            VALUE "OriginalFilename", "LightAPM-Setup.exe"
+            VALUE "ProductName", "LightAPM"
+            VALUE "ProductVersion", LIGHTAPM_VERSION_ANSI
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
