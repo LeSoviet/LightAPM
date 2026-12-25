@@ -36,6 +36,7 @@ struct AppSettings {
     int overlay_x = kOverlayPosUnset;
     int overlay_y = kOverlayPosUnset;
     int session_idle_seconds = kSessionIdleSecondsDefault;
+    bool tray_quick_panel = true;
 };
 
 struct SessionRecord {

@@ -21,6 +21,9 @@
 #include "storage.h"
 #include "theme.h"
 #include "tray.h"
+#include "tray_panel.h"
+
+constexpr UINT_PTR kTrayClickTimerId = 2;
 
 enum HotkeyId {
     HOTKEY_TOGGLE_OVERLAY = 1,
@@ -45,6 +48,7 @@ public:
 
     // UI callbacks.
     void on_timer();
+    void on_tray_click_timer();
     void on_hotkey(int id);
     void on_tray_message(WPARAM wparam, LPARAM lparam);
     void on_close_requested();
@@ -117,6 +121,8 @@ private:
     void note_app_actions(const std::string& app, int actions);
     void update_tooltip(bool force);
     void show_tray_menu();
+    void show_quick_panel();
+    TrayPanelState tray_panel_state() const;
     void apply_input_flags();
     void register_hotkeys();
     void unregister_hotkeys();
@@ -162,6 +168,8 @@ private:
     int session_gpu_temp_max_ = 0;
     int64_t last_tooltip_ms_ = 0;
     int64_t last_ui_refresh_ms_ = 0;
+    uint64_t last_tray_dblclick_tick_ = 0;
+    bool quick_panel_open_ = false;
     HICON icon_big_ = nullptr;
     HICON icon_small_ = nullptr;
     bool hotkeys_[4] = {};

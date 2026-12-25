@@ -12,6 +12,7 @@
 
 #include "fps_monitor.h"
 #include "fps_task.h"
+#include "format.h"
 #include "pawnio_sensor.h"
 #include "session.h"
 #include "util.h"
@@ -598,7 +599,7 @@ void App::tick()
         last_ui_refresh_ms_ = wall;
         update_fps();
         const bool hardware_needed =
-            main_window_.is_visible() || session_active_ ||
+            main_window_.is_visible() || quick_panel_open_ || session_active_ ||
             (settings_.overlay_visible && overlay_uses_hardware(settings_.overlay_layout));
         hardware_monitor_set_active(hardware_needed);
         hardware_ = hardware_monitor_read();
@@ -1023,11 +1024,103 @@ void App::on_hotkey(int id)
 void App::on_tray_message(WPARAM wparam, LPARAM lparam)
 {
     (void)wparam;
-    if (lparam == WM_LBUTTONUP || lparam == WM_LBUTTONDBLCLK) {
+    HWND hwnd = main_window_.hwnd();
+    if (!hwnd)
+        return;
+    const UINT event = LOWORD(lparam);
+    switch (event) {
+    case WM_LBUTTONUP:
+        if (GetTickCount64() - last_tray_dblclick_tick_ >
+            static_cast<uint64_t>(GetDoubleClickTime())) {
+            SetTimer(hwnd, kTrayClickTimerId, static_cast<UINT>(GetDoubleClickTime()),
+                     nullptr);
+        }
+        break;
+    case WM_LBUTTONDBLCLK:
+        KillTimer(hwnd, kTrayClickTimerId);
+        last_tray_dblclick_tick_ = GetTickCount64();
         show_main();
-    } else if (lparam == WM_RBUTTONUP || lparam == WM_CONTEXTMENU) {
+        break;
+    case WM_RBUTTONUP:
+    case WM_CONTEXTMENU:
+        KillTimer(hwnd, kTrayClickTimerId);
         show_tray_menu();
+        break;
+    default:
+        break;
     }
+}
+
+void App::on_tray_click_timer()
+{
+    HWND hwnd = main_window_.hwnd();
+    if (!hwnd)
+        return;
+    KillTimer(hwnd, kTrayClickTimerId);
+    if (quitting_ || !settings_.tray_quick_panel)
+        return;
+    show_quick_panel();
+}
+
+void App::show_quick_panel()
+{
+    if (quitting_ || !main_window_.hwnd())
+        return;
+    TrayPanelCallbacks cb;
+    cb.snapshot = [this]() { return tray_panel_state(); };
+    cb.toggle_overlay = [this]() { toggle_overlay(); };
+    cb.reset_session = [this]() { reset_session(); };
+    cb.install_sensor = [this]() { install_cpu_sensor_driver(); };
+    cb.refresh = [this]() {
+        tick();
+        refresh_ui();
+    };
+    tick();
+    quick_panel_open_ = true;
+    hardware_monitor_set_active(true);
+    const int dpi = static_cast<int>(GetDpiForWindow(main_window_.hwnd()));
+    const TrayPanelRow choice =
+        show_tray_panel(theme_, icon_small_ ? icon_small_ : icon_big_, dpi > 0 ? dpi : 96, cb);
+    quick_panel_open_ = false;
+    if (quitting_)
+        return;
+    if (choice == TrayPanelRow::Open)
+        show_main();
+}
+
+TrayPanelState App::tray_panel_state() const
+{
+    TrayPanelState out;
+    out.apm = stats_.current_apm;
+    out.session_active = session_active_;
+    out.chip_kind = paused_ ? 2 : (session_active_ ? 1 : 0);
+    out.chip_label = paused_ ? L"Paused" : (session_active_ ? L"Active" : L"Idle");
+    const int64_t duration_ms = session_active_ ? session_now_ms_ : 0;
+    out.session_time = format_duration(duration_ms);
+    out.keys = stats_.total_keys;
+    out.clicks = stats_.total_clicks;
+    out.cpu_temp_available = hardware_.cpu_temp_available;
+    out.cpu_temp_deci_c = hardware_.cpu_temp_deci_c;
+    out.gpu_temp_available = hardware_.gpu_temp_available;
+    out.gpu_temp_deci_c = hardware_.gpu_temp_deci_c;
+    out.overlay_visible = settings_.overlay_visible;
+    out.can_reset = session_active_;
+    if (pawnio_driver_ready()) {
+        out.sensor_kind = 1;
+        out.sensor_text = L"PawnIO ready";
+    } else if (!pawnio_cpu_supported()) {
+        out.sensor_kind = 0;
+        out.sensor_text = L"Not supported";
+    } else if (hardware_.cpu_temp_available) {
+        out.sensor_kind = 2;
+        out.sensor_text = L"Fallback active";
+        out.sensor_installable = true;
+    } else {
+        out.sensor_kind = 2;
+        out.sensor_text = L"Not installed";
+        out.sensor_installable = true;
+    }
+    return out;
 }
 
 void App::show_tray_menu()
@@ -1037,75 +1130,14 @@ void App::show_tray_menu()
         return;
 
     enum {
-        CMD_OPEN = 100,
-        CMD_TOGGLE_OVERLAY,
-        CMD_TOGGLE_CLICK_THROUGH,
-        CMD_TOGGLE_OVERLAY_BOX,
-        CMD_TOGGLE_FPS,
-        CMD_INSTALL_CPU_SENSOR,
-        CMD_ANCHOR_TOP_LEFT,
-        CMD_ANCHOR_TOP_RIGHT,
-        CMD_ANCHOR_BOTTOM_LEFT,
-        CMD_ANCHOR_BOTTOM_RIGHT,
-        CMD_TOGGLE_PAUSE,
-        CMD_RESET,
-        CMD_TOGGLE_STARTUP,
-        CMD_QUIT,
+        CMD_SHOW_QUICK_PANEL = 1,
+        CMD_QUIT = 2,
     };
-
     HMENU menu = CreatePopupMenu();
     if (!menu)
         return;
-
-    AppendMenuW(menu, MF_STRING, CMD_OPEN, L"Open LightAPM");
-    SetMenuDefaultItem(menu, CMD_OPEN, FALSE);
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (settings_.overlay_visible ? MF_CHECKED : 0),
-                CMD_TOGGLE_OVERLAY, L"Show overlay");
-    AppendMenuW(menu, MF_STRING | (settings_.overlay_click_through ? MF_CHECKED : 0),
-                CMD_TOGGLE_CLICK_THROUGH, L"Click-through overlay");
-    AppendMenuW(menu, MF_STRING | (settings_.overlay_box ? MF_CHECKED : 0),
-                CMD_TOGGLE_OVERLAY_BOX, L"Box overlay");
-    AppendMenuW(menu,
-                MF_STRING | (overlay_item_enabled(settings_.overlay_layout, OverlayItem::Fps)
-                                 ? MF_CHECKED : 0),
-                CMD_TOGGLE_FPS, L"Show FPS counter");
-    if (pawnio_driver_ready()) {
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, CMD_INSTALL_CPU_SENSOR,
-                    L"CPU sensor driver (PawnIO) installed");
-    } else {
-        AppendMenuW(menu, MF_STRING, CMD_INSTALL_CPU_SENSOR,
-                    L"Install CPU sensor driver (PawnIO)");
-    }
-
-    HMENU anchor_menu = CreatePopupMenu();
-    if (anchor_menu) {
-        struct AnchorItem {
-            int anchor;
-            const wchar_t* label;
-        };
-        const AnchorItem anchors[] = {
-            { kOverlayAnchorTopLeft, L"Top left" },
-            { kOverlayAnchorTopRight, L"Top right" },
-            { kOverlayAnchorBottomLeft, L"Bottom left" },
-            { kOverlayAnchorBottomRight, L"Bottom right" },
-        };
-        for (const AnchorItem& item : anchors) {
-            AppendMenuW(anchor_menu,
-                        MF_STRING | (settings_.overlay_anchor == item.anchor ? MF_CHECKED : 0),
-                        CMD_ANCHOR_TOP_LEFT + (item.anchor - kOverlayAnchorTopLeft), item.label);
-        }
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(anchor_menu),
-                    L"Overlay position");
-    }
-
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (paused_ ? MF_CHECKED : 0),
-                CMD_TOGGLE_PAUSE, L"Pause counting");
-    AppendMenuW(menu, MF_STRING, CMD_RESET, L"End session");
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING | (startup_is_enabled() ? MF_CHECKED : 0),
-                CMD_TOGGLE_STARTUP, L"Start with Windows");
+    AppendMenuW(menu, MF_STRING | (settings_.tray_quick_panel ? MF_CHECKED : 0),
+                CMD_SHOW_QUICK_PANEL, L"Show quick panel");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, CMD_QUIT, L"Quit");
 
@@ -1117,52 +1149,10 @@ void App::show_tray_menu()
     PostMessageW(hwnd, WM_NULL, 0, 0);
     DestroyMenu(menu);
 
-    switch (command) {
-    case CMD_OPEN:
-        show_main();
-        break;
-    case CMD_TOGGLE_OVERLAY:
-        toggle_overlay();
-        break;
-    case CMD_TOGGLE_CLICK_THROUGH:
-        set_click_through(!settings_.overlay_click_through);
-        break;
-    case CMD_TOGGLE_OVERLAY_BOX:
-        set_overlay_box(!settings_.overlay_box);
-        break;
-    case CMD_TOGGLE_FPS:
-        set_overlay_item_enabled(
-            OverlayItem::Fps,
-            !overlay_item_enabled(settings_.overlay_layout, OverlayItem::Fps));
-        break;
-    case CMD_INSTALL_CPU_SENSOR:
-        install_cpu_sensor_driver();
-        break;
-    case CMD_ANCHOR_TOP_LEFT:
-        set_overlay_anchor(kOverlayAnchorTopLeft);
-        break;
-    case CMD_ANCHOR_TOP_RIGHT:
-        set_overlay_anchor(kOverlayAnchorTopRight);
-        break;
-    case CMD_ANCHOR_BOTTOM_LEFT:
-        set_overlay_anchor(kOverlayAnchorBottomLeft);
-        break;
-    case CMD_ANCHOR_BOTTOM_RIGHT:
-        set_overlay_anchor(kOverlayAnchorBottomRight);
-        break;
-    case CMD_TOGGLE_PAUSE:
-        toggle_pause();
-        break;
-    case CMD_RESET:
-        reset_session();
-        break;
-    case CMD_TOGGLE_STARTUP:
-        set_startup(!startup_is_enabled());
-        break;
-    case CMD_QUIT:
+    if (command == CMD_SHOW_QUICK_PANEL) {
+        settings_.tray_quick_panel = !settings_.tray_quick_panel;
+        save_settings_now();
+    } else if (command == CMD_QUIT) {
         request_quit();
-        break;
-    default:
-        break;
     }
 }

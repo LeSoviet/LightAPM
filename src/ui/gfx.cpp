@@ -46,7 +46,6 @@ bool Canvas::begin(HDC target, int width, int height, COLORREF background, int d
     if (width <= 0 || height <= 0)
         return false;
 
-    target_ = target;
     dpi_ = dpi > 0 ? dpi : 96;
     if (!dc_ || w_ != width || h_ != height) {
         cleanup();
@@ -76,6 +75,7 @@ bool Canvas::begin(HDC target, int width, int height, COLORREF background, int d
         text_target_ = text_create_render_target(dc_, w_, h_);
     }
 
+    target_ = target;
     std::fill(pixels_, pixels_ + static_cast<size_t>(w_) * h_, pixel_value(background));
     return true;
 }

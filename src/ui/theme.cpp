@@ -37,6 +37,11 @@ bool read_accent_palette(BYTE palette[32])
            bytes == 32;
 }
 
+double color_luminance(COLORREF c)
+{
+    return (0.299 * GetRValue(c) + 0.587 * GetGValue(c) + 0.114 * GetBValue(c)) / 255.0;
+}
+
 } // namespace
 
 Theme load_theme()
@@ -59,6 +64,7 @@ Theme load_theme()
         theme.thumb = RGB(69, 69, 69);
         theme.good = RGB(52, 211, 153);
         theme.warn = RGB(251, 191, 36);
+        theme.bad = RGB(248, 113, 113);
     } else {
         theme.bg = RGB(243, 243, 243);
         theme.card = RGB(251, 251, 251);
@@ -74,13 +80,24 @@ Theme load_theme()
         theme.thumb = RGB(255, 255, 255);
         theme.good = RGB(5, 150, 105);
         theme.warn = RGB(180, 83, 9);
+        theme.bad = RGB(185, 28, 28);
     }
 
+    // Accent follows the real Windows colors:
+    //  - light mode: the chosen system accent (palette entry 3, identical to
+    //    DWM AccentColor);
+    //  - dark mode: the light accent variant Windows uses for dark toggles
+    //    (palette entry 1).
     BYTE palette[32];
     if (read_accent_palette(palette)) {
-        const BYTE* color = palette + (theme.dark ? 1 : 4) * 4;
+        const BYTE* color = palette + (theme.dark ? 1 : 3) * 4;
         theme.accent = RGB(color[0], color[1], color[2]);
+    } else if (theme.dark) {
+        theme.accent = RGB(76, 194, 255);
     }
+    // Text/icon color on top of the accent follows its luminance (white on
+    // dark accents, near-black on light accents).
+    theme.on_accent = color_luminance(theme.accent) > 0.55 ? RGB(16, 16, 16) : RGB(255, 255, 255);
     return theme;
 }
 
@@ -91,7 +108,10 @@ void apply_window_theme(HWND hwnd, const Theme& theme)
     const DWORD dark = theme.dark ? 1u : 0u;
     /* 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win10 1809+). */
     dwm_set(hwnd, 20, dark);
-    /* 35/36 = DWMWA_CAPTION_COLOR / DWMWA_TEXT_COLOR (Win11). */
+    /* 33 = DWMWA_WINDOW_CORNER_PREFERENCE (Win11); 2 = rounded corners. */
+    dwm_set(hwnd, 33, 2);
+    /* 34/35/36 = DWMWA_BORDER_COLOR / DWMWA_CAPTION_COLOR / DWMWA_TEXT_COLOR (Win11). */
+    dwm_set(hwnd, 34, static_cast<DWORD>(theme.border));
     dwm_set(hwnd, 35, static_cast<DWORD>(theme.bg));
     dwm_set(hwnd, 36, static_cast<DWORD>(theme.text));
 }

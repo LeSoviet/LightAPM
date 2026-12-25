@@ -1675,6 +1675,8 @@ LRESULT MainWindow::handle(UINT msg, WPARAM wparam, LPARAM lparam)
     case WM_TIMER:
         if (wparam == 1 && app_)
             app_->on_timer();
+        else if (wparam == kTrayClickTimerId && app_)
+            app_->on_tray_click_timer();
         return 0;
 
 

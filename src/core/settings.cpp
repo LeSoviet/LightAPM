@@ -185,6 +185,9 @@ AppSettings settings_from_text(const std::string& text)
         } else if (key == "session_idle_seconds") {
             if (parse_int(value, number))
                 settings.session_idle_seconds = number;
+        } else if (key == "tray_quick_panel") {
+            if (parse_bool(value, flag))
+                settings.tray_quick_panel = flag;
         }
     }
 
@@ -238,6 +241,8 @@ std::string settings_to_text(const AppSettings& settings)
     out += std::to_string(settings.overlay_anchor);
     out += "\nsession_idle_seconds=";
     out += std::to_string(settings.session_idle_seconds);
+    out += "\ntray_quick_panel=";
+    out += flag(settings.tray_quick_panel);
     if (settings.overlay_anchor == kOverlayAnchorFree && overlay_position_is_set(settings)) {
         out += "\noverlay_x=";
         out += std::to_string(settings.overlay_x);

@@ -237,6 +237,23 @@ UiFont make_ui_font(int logical_px, int weight, const wchar_t* preferred_face, i
     return font;
 }
 
+UiFont make_icon_font(int logical_px, int dpi)
+{
+    UiFont font;
+    font.weight = 400;
+    font.pixel_size = static_cast<float>(logical_px) * static_cast<float>(dpi > 0 ? dpi : 96) / 96.0f;
+
+    const wchar_t* face = L"Segoe Fluent Icons";
+    if (!family_available(face))
+        face = L"Segoe MDL2 Assets";
+    if (!family_available(face))
+        face = L"Segoe UI Symbol";
+    if (!family_available(face))
+        face = L"Segoe UI";
+    font.face = face;
+    return font;
+}
+
 IDWriteBitmapRenderTarget* text_create_render_target(HDC reference_dc, int width, int height)
 {
     if (!g_gdi_interop || !reference_dc || width <= 0 || height <= 0)
