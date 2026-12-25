@@ -152,22 +152,65 @@ UINT app_quit_message()
     return message;
 }
 
+// Visibility intent ("", "minimized" or "silent") handed from an
+// unelevated instance to its elevated --takeover replacement through the
+// scheduled task, which always launches with bare --takeover. The writer
+// deletes it when the handoff fails; the takeover instance consumes and
+// deletes it at startup; any other launch deletes a stale marker unused.
+static bool write_takeover_marker(const std::wstring& path, const char* mode)
+{
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    DWORD written = 0;
+    const DWORD len = static_cast<DWORD>(std::strlen(mode));
+    const BOOL ok = WriteFile(file, mode, len, &written, nullptr) && written == len;
+    CloseHandle(file);
+    return ok;
+}
+
+static std::string read_takeover_marker(const std::wstring& path)
+{
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return {};
+    char buffer[32] = {};
+    DWORD read = 0;
+    const BOOL ok = ReadFile(file, buffer, sizeof(buffer) - 1, &read, nullptr);
+    CloseHandle(file);
+    return ok ? std::string(buffer, read) : std::string{};
+}
+
 App::~App()
 {
     shutdown();
 }
 
-bool App::init(HINSTANCE instance, bool start_minimized, bool start_silent)
+bool App::init(HINSTANCE instance, bool start_minimized, bool start_silent, bool takeover)
 {
     instance_ = instance;
     start_minimized_ = start_minimized;
     silent_ = start_silent;
+    takeover_ = takeover;
     elevated_ = is_process_elevated();
 
     storage_ok_ = storage_init(storage_);
     if (storage_ok_) {
         storage_load_settings(storage_, settings_);
         history_ = storage_load_history(storage_);
+        // A --takeover instance inherits the minimized/silent intent its
+        // unelevated predecessor handed off through the scheduled task.
+        const std::wstring marker = storage_.data_dir + L"\\takeover_mode.txt";
+        if (takeover_) {
+            const std::string mode = read_takeover_marker(marker);
+            if (mode == "silent") {
+                silent_ = true;
+                start_minimized_ = true;
+            } else if (mode == "minimized") {
+                start_minimized_ = true;
+            }
+        }
+        DeleteFileW(marker.c_str());
     }
     settings_clamp(settings_);
     theme_ = load_theme();
@@ -228,6 +271,27 @@ bool App::init(HINSTANCE instance, bool start_minimized, bool start_silent)
        launches can start the FPS counter without asking for UAC again. */
     if (elevated_ && !fps_task_matches_current_exe())
         fps_task_ensure_installed();
+    /* CPU temperature through PawnIO needs administrator access to the
+       driver device (its ACL is administrators-only), so an unelevated
+       launch with the driver installed still reads "--". When this exe has
+       the elevated task registered, hand off to it (no UAC, same path as
+       the FPS counter below); the marker makes the elevated instance keep
+       this launch's minimized/silent intent. Without a registered task
+       this instance simply keeps running unelevated. */
+    if (!elevated_ && !takeover_ && storage_ok_ &&
+        overlay_item_enabled(settings_.overlay_layout, OverlayItem::CpuTemp) &&
+        pawnio_cpu_supported() && pawnio_driver_ready() && !pawnio_device_openable() &&
+        fps_task_matches_current_exe()) {
+        const std::wstring marker = storage_.data_dir + L"\\takeover_mode.txt";
+        const char* mode = silent_ ? "silent" : start_minimized_ ? "minimized" : "";
+        write_takeover_marker(marker, mode);
+        AllowSetForegroundWindow(ASFW_ANY);
+        if (fps_task_run()) {
+            request_quit();
+            return true;
+        }
+        DeleteFileW(marker.c_str());
+    }
     if (overlay_item_enabled(settings_.overlay_layout, OverlayItem::Fps)) {
         if (fps_monitor_start()) {
             if (!fps_task_matches_current_exe())

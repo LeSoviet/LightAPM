@@ -148,7 +148,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     int exit_code = 0;
     {
         App app;
-        if (app.init(instance, start_minimized, start_silent)) {
+        if (app.init(instance, start_minimized, start_silent, takeover)) {
             MSG msg{};
             while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
                 TranslateMessage(&msg);

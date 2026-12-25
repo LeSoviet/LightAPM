@@ -46,6 +46,11 @@ bool pawnio_cpu_supported();
 // True when PawnIO 2.x is installed or its device can be opened.
 bool pawnio_driver_ready();
 
+// True when this (possibly unelevated) process can open the PawnIO device.
+// The installed driver's ACL is administrators-only, so this is false for
+// standard-user launches even when the driver is present and running.
+bool pawnio_device_openable();
+
 // Runs the embedded official PawnIO installer silently (elevating through UAC
 // when needed). Returns true once the driver is ready.
 bool pawnio_install_driver(std::wstring* error_out);

@@ -336,6 +336,11 @@ bool pawnio_driver_ready()
     return device_can_open();
 }
 
+bool pawnio_device_openable()
+{
+    return device_can_open();
+}
+
 bool pawnio_install_driver(std::wstring* error_out)
 {
     return install_driver_impl(true, error_out);
