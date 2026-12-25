@@ -65,6 +65,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     SetCurrentProcessExplicitAppUserModelID(L"LightSuite.LightAPM");
 
     bool start_minimized = false;
+    bool start_silent = false;
     bool quit_requested = false;
     bool takeover = false;
     int argc = 0;
@@ -73,6 +74,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         for (int i = 1; i < argc; ++i) {
             if (wcscmp(argv[i], L"--minimized") == 0 || wcscmp(argv[i], L"--tray") == 0)
                 start_minimized = true;
+            else if (wcscmp(argv[i], L"--silent") == 0)
+                start_silent = true;
             else if (wcscmp(argv[i], L"--quit") == 0)
                 quit_requested = true;
             else if (wcscmp(argv[i], L"--takeover") == 0)
@@ -108,8 +111,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     if (already_running) {
         const UINT show_message = RegisterWindowMessageW(L"LightAPM.ShowMain");
         HWND existing = FindWindowW(MainWindow::kClassName, nullptr);
-        if (existing && show_message)
+        if (existing && show_message && !start_silent) {
+            /* This shortcut launch is the foreground activation; hand that
+               right to the already-running instance so it can raise its window. */
+            DWORD existing_pid = 0;
+            GetWindowThreadProcessId(existing, &existing_pid);
+            if (existing_pid)
+                AllowSetForegroundWindow(existing_pid);
             PostMessageW(existing, show_message, 0, 0);
+        }
         CloseHandle(mutex);
         return 0;
     }
@@ -138,7 +148,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
     int exit_code = 0;
     {
         App app;
-        if (app.init(instance, start_minimized)) {
+        if (app.init(instance, start_minimized, start_silent)) {
             MSG msg{};
             while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
                 TranslateMessage(&msg);

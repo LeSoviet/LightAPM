@@ -96,7 +96,7 @@ bool is_process_elevated()
     return elevated;
 }
 
-bool relaunch_as_admin(bool minimized, DWORD* out_error)
+bool relaunch_as_admin(bool minimized, bool silent, DWORD* out_error)
 {
     const std::wstring exe = executable_path();
     if (exe.empty()) {
@@ -105,7 +105,9 @@ bool relaunch_as_admin(bool minimized, DWORD* out_error)
         return false;
     }
     std::wstring params = L"--takeover";
-    if (minimized)
+    if (silent)
+        params += L" --silent";
+    else if (minimized)
         params += L" --minimized";
     const std::wstring directory = directory_of(exe);
 
@@ -117,6 +119,9 @@ bool relaunch_as_admin(bool minimized, DWORD* out_error)
     info.lpParameters = params.c_str();
     info.lpDirectory = directory.empty() ? nullptr : directory.c_str();
     info.nShow = SW_SHOWNORMAL;
+    /* The elevated process is created by the consent service, not by us, so
+       grant it foreground activation before the UAC prompt. */
+    AllowSetForegroundWindow(ASFW_ANY);
     if (!ShellExecuteExW(&info)) {
         if (out_error)
             *out_error = GetLastError();
@@ -152,10 +157,11 @@ App::~App()
     shutdown();
 }
 
-bool App::init(HINSTANCE instance, bool start_minimized)
+bool App::init(HINSTANCE instance, bool start_minimized, bool start_silent)
 {
     instance_ = instance;
     start_minimized_ = start_minimized;
+    silent_ = start_silent;
     elevated_ = is_process_elevated();
 
     storage_ok_ = storage_init(storage_);
@@ -165,7 +171,7 @@ bool App::init(HINSTANCE instance, bool start_minimized)
     }
     settings_clamp(settings_);
     theme_ = load_theme();
-    lightlink_init("apm");
+    link_ok_ = lightlink_init("apm") != 0;
 
     apply_input_flags();
     if (!input_hook_start(&input_queue_)) {
@@ -228,11 +234,16 @@ bool App::init(HINSTANCE instance, bool start_minimized)
                 fps_task_ensure_installed();
         } else if (fps_monitor_last_error() == ERROR_ACCESS_DENIED) {
             /* Only access denied is a permissions problem worth asking about;
-               --minimized startup stays silent and keeps the saved toggle. */
-            if (!start_minimized_) {
-                if (fps_task_matches_current_exe() && fps_task_run()) {
-                    request_quit();
-                    return true;
+               --minimized/--silent startup stays quiet and keeps the toggle. */
+            if (!start_minimized_ && !silent_) {
+                if (fps_task_matches_current_exe()) {
+                    /* Task Scheduler starts the elevated instance without our
+                       shortcut foreground activation; grant it explicitly. */
+                    AllowSetForegroundWindow(ASFW_ANY);
+                    if (fps_task_run()) {
+                        request_quit();
+                        return true;
+                    }
                 }
                 if (confirm_relaunch_as_admin()) {
                     request_quit();
@@ -241,7 +252,7 @@ bool App::init(HINSTANCE instance, bool start_minimized)
                 overlay_layout_set_enabled(settings_.overlay_layout, OverlayItem::Fps, false);
                 save_settings_now();
             }
-        } else if (!start_minimized_) {
+        } else if (!start_minimized_ && !silent_) {
             const DWORD error = fps_monitor_last_error();
             const std::wstring message = fps_start_error_text(error);
             MessageBoxW(main_window_.hwnd(), message.c_str(), L"LightAPM",
@@ -252,13 +263,14 @@ bool App::init(HINSTANCE instance, bool start_minimized)
     }
 
     overlay_.apply_state();
-    tray_.add(main_window_.hwnd(), icon_small_ ? icon_small_ : icon_big_, L"LightAPM");
+    if (!silent_)
+        tray_.add(main_window_.hwnd(), icon_small_ ? icon_small_ : icon_big_, L"LightAPM");
     update_tooltip(true);
 
     register_hotkeys();
     SetTimer(main_window_.hwnd(), kTickTimerId, kTickIntervalMs, nullptr);
 
-    if (!start_minimized_)
+    if (!start_minimized_ && !silent_)
         show_main();
     return true;
 }
@@ -549,9 +561,10 @@ void App::update_tooltip(bool force)
     else
         tooltip += L" - " + std::to_wstring(stats_.current_apm) + L" APM";
 
-    if (!tray_.added())
-        tray_.add(hwnd, icon_small_ ? icon_small_ : icon_big_, tooltip);
-    else
+    if (!tray_.added()) {
+        if (!silent_)
+            tray_.add(hwnd, icon_small_ ? icon_small_ : icon_big_, tooltip);
+    } else
         tray_.update_tooltip(tooltip);
 }
 
@@ -568,6 +581,24 @@ void App::publish_lightlink_state()
     lightlink_state_set_int(&state, "fps", fps_available_ ? fps_ : 0);
     lightlink_state_set_int(&state, "keys", static_cast<long long>(stats_.total_keys));
     lightlink_state_set_int(&state, "clicks", static_cast<long long>(stats_.total_clicks));
+    lightlink_state_set_int(&state, "cpu_temp_deci",
+                            hardware_.cpu_temp_available ? hardware_.cpu_temp_deci_c : -1);
+    lightlink_state_set_int(&state, "gpu_temp_deci",
+                            hardware_.gpu_temp_available ? hardware_.gpu_temp_deci_c : -1);
+    int sensor_state = 0;
+    if (pawnio_driver_ready())
+        sensor_state = 1;
+    else if (!pawnio_cpu_supported())
+        sensor_state = 0;
+    else if (hardware_.cpu_temp_available)
+        sensor_state = 2;
+    else
+        sensor_state = 3;
+    lightlink_state_set_int(&state, "sensor_state", sensor_state);
+    lightlink_state_set_int(&state, "session_seconds",
+                            session_active_ ? static_cast<long long>(session_now_ms_ / 1000) : 0);
+    lightlink_state_set(&state, "elevated", elevated_ ? "1" : "0");
+    lightlink_state_set(&state, "visible", silent_ ? "0" : "1");
     lightlink_publish("apm", &state);
 }
 
@@ -585,12 +616,21 @@ void App::handle_lightlink_command(const char* cmd)
         toggle_overlay();
     else if (std::strcmp(cmd, "toggle_click_through") == 0)
         set_click_through(!settings_.overlay_click_through);
+    else if (std::strcmp(cmd, "toggle_box") == 0)
+        set_overlay_box(!settings_.overlay_box);
     else if (std::strcmp(cmd, "toggle_pause") == 0)
         toggle_pause();
     else if (std::strcmp(cmd, "end_session") == 0)
         reset_session();
     else if (std::strcmp(cmd, "show_window") == 0)
         show_main();
+    else if (std::strcmp(cmd, "refresh") == 0) {
+        tick();
+        refresh_ui();
+    } else if (std::strcmp(cmd, "run_admin") == 0)
+        run_as_admin();
+    else if (std::strcmp(cmd, "install_sensor") == 0)
+        install_cpu_sensor_driver();
 }
 
 void App::poll_lightlink_commands()
@@ -675,8 +715,11 @@ void App::tick()
     if (last_ui_refresh_ms_ == 0 || wall - last_ui_refresh_ms_ >= kUiRefreshIntervalMs) {
         last_ui_refresh_ms_ = wall;
         update_fps();
+        // The suite reads temps/sensor from the LightLink state whenever its
+        // APM page is open, including while this instance is silent or
+        // tray-hidden, so sampling stays on once the link is up.
         const bool hardware_needed =
-            main_window_.is_visible() || quick_panel_open_ || session_active_ ||
+            main_window_.is_visible() || quick_panel_open_ || session_active_ || silent_ || link_ok_ ||
             (settings_.overlay_visible && overlay_uses_hardware(settings_.overlay_layout));
         hardware_monitor_set_active(hardware_needed);
         hardware_ = hardware_monitor_read();
@@ -864,7 +907,7 @@ void App::run_as_admin()
     if (elevated_)
         return;
     DWORD error = 0;
-    if (relaunch_as_admin(start_minimized_, &error)) {
+    if (relaunch_as_admin(start_minimized_, silent_, &error)) {
         request_quit();
         return;
     }
@@ -889,7 +932,7 @@ bool App::confirm_relaunch_as_admin()
         return false;
 
     DWORD error = 0;
-    if (relaunch_as_admin(start_minimized_, &error))
+    if (relaunch_as_admin(start_minimized_, silent_, &error))
         return true;
     if (error != ERROR_CANCELLED) {
         const std::wstring message = L"LightAPM could not relaunch as administrator (Windows error " +
@@ -931,9 +974,12 @@ void App::set_overlay_item_enabled(OverlayItem item, bool enabled)
         }
         const DWORD error = fps_monitor_last_error();
         if (error == ERROR_ACCESS_DENIED) {
-            if (fps_task_matches_current_exe() && fps_task_run()) {
-                request_quit();
-                return;
+            if (fps_task_matches_current_exe()) {
+                AllowSetForegroundWindow(ASFW_ANY);
+                if (fps_task_run()) {
+                    request_quit();
+                    return;
+                }
             }
             if (confirm_relaunch_as_admin()) {
                 request_quit();
@@ -1062,6 +1108,13 @@ void App::show_main()
 {
     if (!main_window_.hwnd())
         return;
+    if (silent_) {
+        // Leaving --silent startup: restore the tray icon (visible=1).
+        silent_ = false;
+        if (!tray_.added())
+            tray_.add(main_window_.hwnd(), icon_small_ ? icon_small_ : icon_big_, L"LightAPM");
+        update_tooltip(true);
+    }
     main_window_.show();
     hardware_monitor_set_active(true);
     refresh_ui();

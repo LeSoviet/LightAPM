@@ -80,6 +80,34 @@ LONG outer_width(int dpi)
     return rect.right - rect.left;
 }
 
+void force_foreground(HWND hwnd)
+{
+    if (!hwnd)
+        return;
+    const HWND foreground = GetForegroundWindow();
+    const DWORD foreground_tid = foreground ? GetWindowThreadProcessId(foreground, nullptr) : 0;
+    const DWORD current_tid = GetCurrentThreadId();
+    bool attached = false;
+    if (foreground_tid && foreground_tid != current_tid)
+        attached = AttachThreadInput(current_tid, foreground_tid, TRUE) != FALSE;
+    BringWindowToTop(hwnd);
+    SetForegroundWindow(hwnd);
+    if (attached)
+        AttachThreadInput(current_tid, foreground_tid, FALSE);
+    if (GetForegroundWindow() != hwnd) {
+        using SwitchToThisWindowFn = void(WINAPI*)(HWND, BOOL);
+        static SwitchToThisWindowFn switch_fn = []() -> SwitchToThisWindowFn {
+            HMODULE user32 = GetModuleHandleW(L"user32.dll");
+            if (!user32)
+                return nullptr;
+            return reinterpret_cast<SwitchToThisWindowFn>(
+                reinterpret_cast<void*>(GetProcAddress(user32, "SwitchToThisWindow")));
+        }();
+        if (switch_fn)
+            switch_fn(hwnd, TRUE);
+    }
+}
+
 LONG outer_height(int dpi)
 {
     RECT rect{ 0, 0, MulDiv(MainWindow::kLogicalWidth, dpi, 96),
@@ -174,6 +202,10 @@ void MainWindow::create(App* app, HINSTANCE instance)
     if (wc.hIcon)
         SendMessageW(hwnd_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(wc.hIcon));
 
+    /* A non-elevated second instance (Desktop shortcut) must be able to
+       forward "show main" to an elevated instance; UIPI drops it otherwise. */
+    ChangeWindowMessageFilterEx(hwnd_, app_show_main_message(), MSGFLT_ALLOW, nullptr);
+
     dpi_ = static_cast<int>(GetDpiForWindow(hwnd_));
     if (dpi_ <= 0)
         dpi_ = 96;
@@ -233,7 +265,7 @@ void MainWindow::show()
     else
         ShowWindow(hwnd_, SW_SHOW);
     UpdateWindow(hwnd_);
-    SetForegroundWindow(hwnd_);
+    force_foreground(hwnd_);
 }
 
 void MainWindow::hide()

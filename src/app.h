@@ -43,7 +43,7 @@ public:
     App(const App&) = delete;
     App& operator=(const App&) = delete;
 
-    bool init(HINSTANCE instance, bool start_minimized);
+    bool init(HINSTANCE instance, bool start_minimized, bool start_silent = false);
     void shutdown();
 
     // UI callbacks.
@@ -158,6 +158,8 @@ private:
     bool quitting_ = false;
     bool finalized_ = false;
     bool start_minimized_ = false;
+    bool silent_ = false; // --silent startup: no main window, no tray until show_main
+    bool link_ok_ = false; // LightLink bus initialized (suite may read hardware state any time)
     bool elevated_ = false;
     bool session_active_ = false;
     int64_t session_now_ms_ = 0;

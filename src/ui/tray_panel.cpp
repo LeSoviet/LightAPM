@@ -261,11 +261,11 @@ int panel_hit(const PanelState& st, POINT pt)
     if (st.snap.can_reset && point_in(st.rc_reset, cp))
         return kHitReset;
     if (point_in(st.rc_rows[0], cp))
-        return kRowOpen;
-    if (point_in(st.rc_rows[1], cp))
         return kRowRefresh;
-    if (!st.snap.elevated && point_in(st.rc_rows[2], cp))
+    if (!st.snap.elevated && point_in(st.rc_rows[1], cp))
         return kRowAdmin;
+    if (point_in(st.rc_rows[2], cp))
+        return kRowOpen;
     return kHitNone;
 }
 
@@ -422,14 +422,14 @@ void paint_panel(PanelState& st, HDC target, int w, int h)
                enabled ? theme.text : disabled_color(theme));
     }
 
-    // Action rows.
+    // Action rows. Suite-wide tray-panel rule: bottom row is always "Open Light<app>".
     static const wchar_t* const kRowLabels[3] = {
-        L"Open LightAPM", L"Refresh", L"Run as administrator" };
-    static const wchar_t* const kRowGlyphs[3] = { L"\uE8A7", L"\uE72C", L"\uE7EF" };
-    const int row_ids[3] = { kRowOpen, kRowRefresh, kRowAdmin };
+        L"Refresh", L"Run as administrator", L"Open LightAPM" };
+    static const wchar_t* const kRowGlyphs[3] = { L"\uE72C", L"\uE7EF", L"\uE8A7" };
+    const int row_ids[3] = { kRowRefresh, kRowAdmin, kRowOpen };
     for (int i = 0; i < 3; ++i) {
         const RECT r = shifted(st, st.rc_rows[i]);
-        const bool admin_status = i == 2 && st.snap.elevated;
+        const bool admin_status = i == 1 && st.snap.elevated;
         const bool hot = !admin_status && st.hover == row_ids[i];
         if (hot) {
             c.round_fill(r.left, r.top + S(1), r.right, r.bottom - S(1), S(6), theme.hover);
