@@ -49,24 +49,27 @@ Native C++17 / Win32, single portable exe. Runs without admin rights; FPS asks f
 
 Get the latest `LightAPM-v*-win64.zip` from [Releases](https://github.com/LightSuite/LightAPM/releases/latest), unzip and run `LightAPM.exe`.
 
-Or run `LightAPM-v*-Setup-win64.exe` for a per-user install (no admin rights) with optional Desktop and Start menu shortcuts; uninstall it from Settings > Apps and your settings and history are kept.
+Or run `LightAPM-v*-Setup-win64.exe` for an all-users install to `%ProgramFiles%\LightAPM` (Windows asks for administrator rights once, then continues automatically) with a SYSTEM CHECK for CPU, GPU and PawnIO, optional Desktop/Start menu shortcuts and a checkbox to launch LightAPM unelevated when you click **Finish**. Uninstall it from Settings > Apps; updates replace an older per-user install in place, and your settings and history in `%APPDATA%\LightAPM` are kept unless you tick **Also remove settings and history**.
 
 ## Usage
 
 - Run `LightAPM.exe` (`--minimized` tray, `--quit` closes). Closing the window hides it to the tray.
-- Overlay: drag vertically in bar mode or freely in box mode; toggle **Box overlay** from the main window or tray; pick an anchor in the tray or **Anchor** button; tick/drag items in **Overlay items** (or ▲▼, **Reset**).
-- FPS: accept the admin prompt once; later runs reuse the **LightAPM FPS** task. Tray **Show FPS counter** toggles it.
-- CPU temp: PawnIO installs silently on elevated start or via tray **Install CPU sensor driver (PawnIO)** (UAC); remove it in Settings > Apps.
-- **Click-through** (`Ctrl+Shift+C`, the main window button or tray) passes mouse input to the game; right-click the overlay opens the main window.
-- Sessions save automatically after idle (configurable in **Options**), on quit/tray `End session`, or with `Ctrl+Shift+R`; **Records** shows best peak, CPU/GPU temps and 7-day activity.
+- Tray: single click opens the quick panel (APM, session time and counts, CPU/GPU temps, CPU sensor state, **Show overlay** switch, **Reset session** with confirmation, **Open LightAPM**, **Refresh**); double click opens the main window; right-click toggles the quick panel on single click or quits.
+- Overlay: drag vertically in bar mode or freely in box mode; toggle visibility from the main window or quick panel; switch bar/box with **Box overlay** and pick an anchor with the **Anchor** button; tick/drag items in **Overlay items** (or ▲▼, **Reset**).
+- FPS: accept the admin prompt once; later runs reuse the **LightAPM FPS** task. Enable the `FPS` item in **Overlay items**.
+- CPU temp: PawnIO installs silently on elevated start or via the quick panel **Install** pill next to CPU sensor (UAC); remove it in Settings > Apps.
+- **Click-through** (`Ctrl+Shift+C` or the main window button) passes mouse input to the game; right-click the overlay opens the main window.
+- Sessions save automatically after idle (configurable in **Options**), on quit/quick panel **Reset session**, or with `Ctrl+Shift+R`; **Records** shows best peak, CPU/GPU temps and 7-day activity.
 
 ## Compatibility
 
 | Area | Windows 10/11 x64 | Notes |
 |---|---|---|
 | APM, overlay, stats, records | Yes | No admin needed. |
+| Portable zip | Yes | Unzip and run; no admin needed. |
+| Setup installer | Admin (UAC) | All-users install to `%ProgramFiles%\LightAPM`; uninstall from Settings > Apps. |
 | CPU/GPU temps, usage, RAM/VRAM | Yes | D3DKMT GPU temp, PDH usage; `--` if unsupported. |
-| CPU temp (PawnIO) | Yes* | AMD Zen 17h-1Ah and Intel; signed driver installed on elevated start or from tray; fallbacks HWiNFO/LHM/ACPI. |
+| CPU temp (PawnIO) | Yes* | AMD Zen 17h-1Ah and Intel; signed driver installed on elevated start or from the quick panel; fallbacks HWiNFO/LHM/ACPI. |
 | FPS | Admin / Performance Log Users | ETW present events; first use can relaunch elevated and install the task. |
 | `--minimized` | Yes | Non-elevated: FPS stays `--`, CPU temp may fall back/`--`. |
 
@@ -81,10 +84,10 @@ Requires MinGW-w64 `g++` (C++17) and `windres`; links `pdh` and `dxgi`. Embedded
 
 ```powershell
 .\scripts\build.bat
-.\scripts\release-local.ps1 -BackupDir <dir>
+.\scripts\release-local.ps1
 ```
 
-`build.bat` builds and tests `LightAPM.exe`; `release-local.ps1` packages the zip + SHA-256. CI tests every push; a `v*` tag publishes a GitHub release.
+`build.bat` builds and tests `LightAPM.exe`, `LightAPM-tests.exe` and `LightAPM-Setup.exe`; `release-local.ps1` packages the portable zip, setup exe and their SHA-256 files into `dist\` (`-BackupDir <dir>` also updates a backup copy). CI tests every push; a `v*` tag publishes a GitHub release. `scripts\test_installer.ps1` checks the setup in sandbox mode without a real system install.
 
 ## License
 
