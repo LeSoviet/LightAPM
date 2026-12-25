@@ -30,6 +30,7 @@ g++ %CXXFLAGS% -municode -mwindows -specs="%ROOT%\scripts\no-default-manifest.sp
   "src\platform\fps_task.cpp" ^
   "src\platform\hardware_monitor.cpp" ^
   "src\platform\pawnio_sensor.cpp" ^
+  "src\platform\lightlink.cpp" ^
   "src\ui\theme.cpp" ^
   "src\ui\text.cpp" ^
   "src\ui\gfx.cpp" ^

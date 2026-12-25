@@ -76,6 +76,7 @@ public:
         return history_.size() > (active_row_in_history_ ? 1u : 0u);
     }
     bool overlay_visible() const { return settings_.overlay_visible; }
+    bool elevated() const { return elevated_; }
     bool fps_available() const { return fps_available_; }
     int fps() const { return fps_; }
     const HardwareReading& hardware() const { return hardware_; }
@@ -92,6 +93,7 @@ public:
     void set_count_mouse(bool enabled);
     void set_ignore_injected(bool enabled);
     void set_overlay_item_enabled(OverlayItem item, bool enabled);
+    void run_as_admin();
     void move_overlay_item(OverlayItem item, int delta);
     void move_overlay_item_to(int from_index, int to_index);
     void reset_overlay_layout();
@@ -109,6 +111,10 @@ public:
 private:
     void tick();
     void refresh_ui();
+    void publish_lightlink_state();
+    void poll_lightlink_commands();
+    void handle_lightlink_command(const char* cmd);
+    static void lightlink_command_handler(const char* cmd, const char* arg, void* user);
     void update_fps();
     bool confirm_relaunch_as_admin();
     void archive_current(bool force_save = false);
@@ -134,6 +140,11 @@ private:
     Theme theme_;
     StoragePaths storage_;
     AppSettings settings_;
+    // startup_enabled_live() reads the registry; it is polled on every
+    // snapshot (5 Hz). Cache with a 2 s TTL, invalidated by set_startup().
+    mutable bool startup_cache_ = false;
+    mutable uint64_t startup_cache_tick_ = 0;
+    mutable bool startup_cache_valid_ = false;
     std::vector<SessionRecord> history_;
     ApmEngine engine_;
     InputQueue input_queue_;
@@ -147,6 +158,7 @@ private:
     bool quitting_ = false;
     bool finalized_ = false;
     bool start_minimized_ = false;
+    bool elevated_ = false;
     bool session_active_ = false;
     int64_t session_now_ms_ = 0;
     int64_t last_tick_wall_ms_ = 0;
@@ -172,5 +184,6 @@ private:
     bool quick_panel_open_ = false;
     HICON icon_big_ = nullptr;
     HICON icon_small_ = nullptr;
+    HICON icon_panel_ = nullptr;
     bool hotkeys_[4] = {};
 };

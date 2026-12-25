@@ -31,11 +31,10 @@ public:
         if (count_ < 2 || freq == 0)
             return 0.0;
 
-        uint64_t newest = 0;
-        for (size_t i = 0; i < count_; ++i) {
-            if (stamps_[i] > newest)
-                newest = stamps_[i];
-        }
+        // Timestamps are monotonic in insertion order: the newest sample is
+        // the last one pushed, no full scan needed.
+        const size_t newest_idx = (next_ + kCapacity - 1) % kCapacity;
+        const uint64_t newest = stamps_[newest_idx];
         if (newest == 0)
             return 0.0;
 
@@ -48,15 +47,20 @@ public:
             static_cast<uint64_t>(kWindowSeconds * static_cast<double>(freq));
         const uint64_t lower_bound = newest > window_ticks ? newest - window_ticks : 0;
 
+        // Walk backward from the newest sample (insertion order is
+        // monotonic) and stop at the window edge instead of scanning all
+        // 2048 slots on every call.
         size_t in_window = 0;
         uint64_t oldest = newest;
-        for (size_t i = 0; i < count_; ++i) {
-            const uint64_t ts = stamps_[i];
-            if (ts >= lower_bound && ts <= newest) {
-                if (ts < oldest)
-                    oldest = ts;
-                ++in_window;
-            }
+        for (size_t k = 0; k < count_; ++k) {
+            const size_t idx = (newest_idx + kCapacity - k) % kCapacity;
+            const uint64_t ts = stamps_[idx];
+            if (ts < lower_bound)
+                break;
+            if (ts > newest)
+                continue;
+            oldest = ts;
+            ++in_window;
         }
         if (in_window < 2 || newest <= oldest)
             return 0.0;

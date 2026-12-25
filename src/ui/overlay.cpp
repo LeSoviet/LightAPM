@@ -163,6 +163,7 @@ void Overlay::reset_cache()
     last_fps_ = -1;
     last_hw_ = HardwareReading{};
     last_dpi_ = -1;
+    last_work_ = RECT{};
 }
 
 void Overlay::apply_state()
@@ -213,6 +214,25 @@ void Overlay::refresh()
     const int fps_value = fps_shown && app_->fps_available() ? app_->fps() : -1;
     const HardwareReading hw = app_->hardware();
 
+    // The bar spans the monitor work area: a resolution/monitor change must
+    // invalidate even when no displayed value changed (WM_DISPLAYCHANGE also
+    // forces this via rendered_ = false).
+    RECT cur_work{};
+    {
+        RECT window_rect{};
+        GetWindowRect(hwnd_, &window_rect);
+        HMONITOR monitor = MonitorFromRect(&window_rect, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO monitor_info{};
+        monitor_info.cbSize = sizeof(monitor_info);
+        if (monitor && GetMonitorInfoW(monitor, &monitor_info))
+            cur_work = monitor_info.rcWork;
+        else
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, &cur_work, 0);
+    }
+    const bool work_same = cur_work.left == last_work_.left && cur_work.top == last_work_.top &&
+                           cur_work.right == last_work_.right &&
+                           cur_work.bottom == last_work_.bottom;
+
     if (rendered_ &&
         last_apm_ == stats.current_apm &&
         last_keys_ == stats.keys_in_window &&
@@ -224,7 +244,8 @@ void Overlay::refresh()
         last_layout_ == settings.overlay_layout &&
         (!fps_shown || last_fps_ == fps_value) &&
         last_hw_ == hw &&
-        last_dpi_ == dpi_)
+        last_dpi_ == dpi_ &&
+        work_same)
         return;
     render();
 }
@@ -694,6 +715,7 @@ void Overlay::render()
     last_fps_ = show_fps ? fps_value : -1;
     last_hw_ = hw;
     last_dpi_ = dpi_;
+    last_work_ = work;
 }
 
 LRESULT CALLBACK Overlay::window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
@@ -784,6 +806,11 @@ LRESULT Overlay::handle(UINT msg, WPARAM wparam, LPARAM lparam)
 
     case WM_DPICHANGED:
         on_dpi_changed(static_cast<int>(HIWORD(wparam)));
+        return 0;
+
+    case WM_DISPLAYCHANGE:
+        rendered_ = false;
+        refresh();
         return 0;
 
     case WM_CLOSE:

@@ -309,30 +309,33 @@ void MainWindow::layout()
         }
     }
 
-    rc_options_ = { x0, s(676), x1, s(784) };
+    rc_options_ = { x0, s(676), x1, s(828) };
     {
         const int inner_x = rc_options_.left + s(14);
-        const int column_width = s(142);
-        const int column_two_x = inner_x + s(150);
+        const int left_right = inner_x + s(292);
+        const int column_width = (s(292) - s(8)) / 2;
+        const int column_two_x = inner_x + column_width + s(8);
         for (int i = 0; i < 4; ++i) {
             const int row = i / 2;
             const int column = i % 2;
             const int left = column == 0 ? inner_x : column_two_x;
-            const int top = rc_options_.top + s(36) + row * s(22);
+            const int top = rc_options_.top + s(64) + row * s(28);
             rc_check_[i] = { left, top, left + column_width, top + s(20) };
         }
         const int sliders_x = rc_options_.right - s(14) - s(230);
         const int sliders_right = rc_options_.right - s(14);
-        rc_idle_timeout_ = { inner_x, rc_options_.top + s(80), sliders_x - s(12),
-                             rc_options_.top + s(100) };
-        rc_opacity_track_ = { sliders_x, rc_options_.top + s(46),
-                              sliders_right, rc_options_.top + s(52) };
-        rc_opacity_hit_ = { sliders_x, rc_options_.top + s(20),
-                            sliders_right, rc_options_.top + s(58) };
-        rc_scale_track_ = { sliders_x, rc_options_.top + s(84),
-                            sliders_right, rc_options_.top + s(90) };
-        rc_scale_hit_ = { sliders_x, rc_options_.top + s(58),
-                          sliders_right, rc_options_.top + s(96) };
+        rc_admin_ = { sliders_right - s(160), rc_options_.top + s(8),
+                      sliders_right, rc_options_.top + s(30) };
+        rc_idle_timeout_ = { inner_x, rc_options_.top + s(120), left_right,
+                             rc_options_.top + s(140) };
+        rc_opacity_track_ = { sliders_x, rc_options_.top + s(86),
+                              sliders_right, rc_options_.top + s(92) };
+        rc_opacity_hit_ = { sliders_x, rc_options_.top + s(58),
+                            sliders_right, rc_options_.top + s(98) };
+        rc_scale_track_ = { sliders_x, rc_options_.top + s(126),
+                            sliders_right, rc_options_.top + s(132) };
+        rc_scale_hit_ = { sliders_x, rc_options_.top + s(98),
+                          sliders_right, rc_options_.top + s(138) };
     }
 
     rc_history_summary_ = { x0, s(52), x1, s(142) };
@@ -417,8 +420,22 @@ MainWindow::DrawState MainWindow::current_draw_state() const
     state.dark = app_->theme().dark;
     state.accent = app_->theme().accent;
     state.history_size = history.size();
-    const RecordsSummary live_records = records_summarize(history, unix_now_s(), 0);
-    last_records_summary_ = live_records;
+    {
+        int today_key = 0;
+        const time_t now_time = std::time(nullptr);
+        if (const std::tm* local = std::localtime(&now_time)) {
+            today_key = (local->tm_year + 1900) * 10000 + (local->tm_mon + 1) * 100 +
+                        local->tm_mday;
+        }
+        if (!records_cache_valid_ || history.size() != records_cache_size_ ||
+            today_key != records_cache_today_) {
+            last_records_summary_ = records_summarize(history, unix_now_s(), 0);
+            records_cache_size_ = history.size();
+            records_cache_today_ = today_key;
+            records_cache_valid_ = true;
+        }
+    }
+    const RecordsSummary& live_records = last_records_summary_;
     state.history_best_peak = live_records.best_peak_apm;
     state.records_avg_cpu_temp = live_records.avg_cpu_temp_deci_c;
     state.records_max_cpu_temp = live_records.max_cpu_temp_deci_c;
@@ -792,6 +809,35 @@ void MainWindow::paint(HDC target, int width, int height)
         RECT title{ rc_options_.left + s(14), rc_options_.top + s(10),
                     rc_options_.right - s(14), rc_options_.top + s(28) };
         canvas.text(font_section_, L"Options", title, DT_LEFT, theme.text);
+        if (app_->elevated()) {
+            canvas.boxed(rc_admin_.left, rc_admin_.top, rc_admin_.right, rc_admin_.bottom, s(6),
+                         blend_color(theme.card, theme.accent, theme.dark ? 0.18f : 0.10f),
+                         blend_color(theme.card, theme.accent, 0.45f));
+            canvas.text(font_small_bold_, L"\u2713 Running as administrator", rc_admin_,
+                        DT_CENTER, theme.accent);
+        } else {
+            const bool admin_hover = hover_id_ == ID_ADMIN;
+            const bool admin_down = pressed_id_ == ID_ADMIN;
+            canvas.boxed(rc_admin_.left, rc_admin_.top, rc_admin_.right, rc_admin_.bottom, s(6),
+                         admin_down ? theme.pressed : (admin_hover ? theme.hover : theme.control),
+                         (admin_hover || admin_down) ? blend_color(theme.border, theme.text2, 0.35)
+                                                     : theme.border);
+            canvas.text(font_small_bold_, L"Run as administrator", rc_admin_, DT_CENTER,
+                        theme.text);
+        }
+        const int left_col_x = rc_options_.left + s(14);
+        const int left_col_right = left_col_x + s(292);
+        const int right_col_x = rc_options_.right - s(14) - s(230);
+        const int right_col_right = rc_options_.right - s(14);
+        RECT tracking_head{ left_col_x, rc_options_.top + s(44), left_col_right,
+                            rc_options_.top + s(58) };
+        RECT overlay_head{ right_col_x, rc_options_.top + s(44), right_col_right,
+                           rc_options_.top + s(58) };
+        canvas.text(font_small_bold_, L"TRACKING", tracking_head, DT_LEFT, theme.text2);
+        canvas.text(font_small_bold_, L"OVERLAY", overlay_head, DT_LEFT, theme.text2);
+        const int divider_x = left_col_right + s(13);
+        canvas.fill_rect(divider_x, rc_options_.top + s(44), divider_x + s(1),
+                         rc_options_.top + s(140), theme.border);
 
         struct CheckDef {
             const wchar_t* label;
@@ -1270,7 +1316,7 @@ void MainWindow::paint(HDC target, int width, int height)
         }
     }
 
-    RECT footer{ s(12), s(792), s(kLogicalWidth) - s(12), s(812) };
+    RECT footer{ s(12), s(840), s(kLogicalWidth) - s(12), s(860) };
     canvas.text(font_small_,
                 L"Hotkeys: Ctrl+Shift+O overlay  \u00B7  +R end session  \u00B7  +P pause  \u00B7  +C click-through",
                 footer, DT_CENTER, theme.text2);
@@ -1291,6 +1337,8 @@ bool MainWindow::interactive_id(int id) const
         return app_ && app_->session_active();
     if (id == ID_CLEAR)
         return app_ && app_->has_archived_history();
+    if (id == ID_ADMIN)
+        return app_ && !app_->elevated();
     if (id == ID_HISTORY_DELETE) {
         const int selected = history_selection();
         if (!app_ || selected < 0)
@@ -1353,6 +1401,8 @@ int MainWindow::hit_test(POINT pt) const
         if (point_in(rc_check_[i], pt))
             return ID_CHECK_KEYBOARD + i;
     }
+    if (point_in(rc_admin_, pt) && interactive_id(ID_ADMIN))
+        return ID_ADMIN;
     if (point_in(rc_idle_timeout_, pt))
         return ID_IDLE_TIMEOUT;
     if (point_in(rc_opacity_hit_, pt))
@@ -1570,6 +1620,9 @@ void MainWindow::activate(int id)
         break;
     case ID_OVERLAY_RESET:
         app_->reset_overlay_layout();
+        break;
+    case ID_ADMIN:
+        app_->run_as_admin();
         break;
     default:
         if (id >= ID_OVERLAY_TOGGLE_BASE && id < ID_OVERLAY_TOGGLE_BASE + kOverlayItemCount) {

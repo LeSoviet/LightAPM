@@ -186,13 +186,15 @@ RecordsSummary records_summarize(const std::vector<SessionRecord>& history, int6
             summary.max_gpu_temp_deci_c =
                 std::max(summary.max_gpu_temp_deci_c, record.max_gpu_temp_deci_c);
 
-        const std::string app = sanitize_app_name(record.app);
-        AppRecord& entry = grouped[app];
-        entry.app = app;
-        ++entry.sessions;
-        entry.actions += actions;
-        entry.best_peak_apm = std::max(entry.best_peak_apm, record.peak_apm);
-        entry.best_average_apm = std::max(entry.best_average_apm, record.average_apm);
+        if (max_top_apps > 0) {
+            const std::string app = sanitize_app_name(record.app);
+            AppRecord& entry = grouped[app];
+            entry.app = app;
+            ++entry.sessions;
+            entry.actions += actions;
+            entry.best_peak_apm = std::max(entry.best_peak_apm, record.peak_apm);
+            entry.best_average_apm = std::max(entry.best_average_apm, record.average_apm);
+        }
 
         if (record.start_unix > 0) {
             std::tm record_local{};

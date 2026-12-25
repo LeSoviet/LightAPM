@@ -51,4 +51,5 @@ private:
     int last_fps_ = -1;
     HardwareReading last_hw_{};
     int last_dpi_ = -1;
+    RECT last_work_{}; // monitor work area at last render (refresh key)
 };

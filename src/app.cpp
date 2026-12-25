@@ -1,6 +1,7 @@
 #include "app.h"
 
 #include <algorithm>
+#include <cstring>
 #include <string>
 
 #define WIN32_LEAN_AND_MEAN
@@ -13,6 +14,7 @@
 #include "fps_monitor.h"
 #include "fps_task.h"
 #include "format.h"
+#include "lightlink.h"
 #include "pawnio_sensor.h"
 #include "session.h"
 #include "util.h"
@@ -80,6 +82,20 @@ bool overlay_uses_hardware(const OverlayLayout& layout)
     return false;
 }
 
+bool is_process_elevated()
+{
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return false;
+    TOKEN_ELEVATION elevation{};
+    DWORD size = sizeof(elevation);
+    const bool elevated = GetTokenInformation(token, TokenElevation, &elevation,
+                                              sizeof(elevation), &size) &&
+                          elevation.TokenIsElevated != 0;
+    CloseHandle(token);
+    return elevated;
+}
+
 bool relaunch_as_admin(bool minimized, DWORD* out_error)
 {
     const std::wstring exe = executable_path();
@@ -140,6 +156,7 @@ bool App::init(HINSTANCE instance, bool start_minimized)
 {
     instance_ = instance;
     start_minimized_ = start_minimized;
+    elevated_ = is_process_elevated();
 
     storage_ok_ = storage_init(storage_);
     if (storage_ok_) {
@@ -148,6 +165,7 @@ bool App::init(HINSTANCE instance, bool start_minimized)
     }
     settings_clamp(settings_);
     theme_ = load_theme();
+    lightlink_init("apm");
 
     apply_input_flags();
     if (!input_hook_start(&input_queue_)) {
@@ -181,6 +199,8 @@ bool App::init(HINSTANCE instance, bool start_minimized)
     icon_small_ = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(101), IMAGE_ICON,
                                                 GetSystemMetrics(SM_CXSMICON),
                                                 GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+    icon_panel_ = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(101), IMAGE_ICON,
+                                                64, 64, LR_DEFAULTCOLOR));
 
     main_window_.create(this, instance_);
     if (!main_window_.hwnd()) {
@@ -198,6 +218,10 @@ bool App::init(HINSTANCE instance, bool start_minimized)
     /* Resolve the optional FPS feature before showing any window, overlay or
        tray icon: when the saved setting requires the elevated task or a UAC
        relaunch, this instance quits without flashing a window first. */
+    /* Any elevated launch installs the on-demand task so later unelevated
+       launches can start the FPS counter without asking for UAC again. */
+    if (elevated_ && !fps_task_matches_current_exe())
+        fps_task_ensure_installed();
     if (overlay_item_enabled(settings_.overlay_layout, OverlayItem::Fps)) {
         if (fps_monitor_start()) {
             if (!fps_task_matches_current_exe())
@@ -272,6 +296,10 @@ void App::shutdown()
         DestroyIcon(icon_small_);
         icon_small_ = nullptr;
     }
+    if (icon_panel_) {
+        DestroyIcon(icon_panel_);
+        icon_panel_ = nullptr;
+    }
 }
 
 void App::request_quit()
@@ -344,7 +372,13 @@ void App::save_settings_now()
 
 bool App::startup_enabled_live() const
 {
-    return startup_is_enabled();
+    const uint64_t now = GetTickCount64();
+    if (startup_cache_valid_ && now - startup_cache_tick_ < 2000)
+        return startup_cache_;
+    startup_cache_ = startup_is_enabled();
+    startup_cache_tick_ = now;
+    startup_cache_valid_ = true;
+    return startup_cache_;
 }
 
 SessionRecord App::current_record(const ApmStats& stats) const
@@ -521,6 +555,49 @@ void App::update_tooltip(bool force)
         tray_.update_tooltip(tooltip);
 }
 
+void App::publish_lightlink_state()
+{
+    LightLinkState state;
+    lightlink_state_clear(&state);
+    lightlink_state_set(&state, "paused", paused_ ? "1" : "0");
+    lightlink_state_set(&state, "overlay", settings_.overlay_visible ? "1" : "0");
+    lightlink_state_set(&state, "click_through", settings_.overlay_click_through ? "1" : "0");
+    lightlink_state_set(&state, "box", settings_.overlay_box ? "1" : "0");
+    lightlink_state_set(&state, "session", session_active_ ? "1" : "0");
+    lightlink_state_set_int(&state, "apm", session_active_ ? stats_.current_apm : 0);
+    lightlink_state_set_int(&state, "fps", fps_available_ ? fps_ : 0);
+    lightlink_state_set_int(&state, "keys", static_cast<long long>(stats_.total_keys));
+    lightlink_state_set_int(&state, "clicks", static_cast<long long>(stats_.total_clicks));
+    lightlink_publish("apm", &state);
+}
+
+void App::lightlink_command_handler(const char* cmd, const char* arg, void* user)
+{
+    (void)arg;
+    if (!cmd || !user)
+        return;
+    static_cast<App*>(user)->handle_lightlink_command(cmd);
+}
+
+void App::handle_lightlink_command(const char* cmd)
+{
+    if (std::strcmp(cmd, "toggle_overlay") == 0)
+        toggle_overlay();
+    else if (std::strcmp(cmd, "toggle_click_through") == 0)
+        set_click_through(!settings_.overlay_click_through);
+    else if (std::strcmp(cmd, "toggle_pause") == 0)
+        toggle_pause();
+    else if (std::strcmp(cmd, "end_session") == 0)
+        reset_session();
+    else if (std::strcmp(cmd, "show_window") == 0)
+        show_main();
+}
+
+void App::poll_lightlink_commands()
+{
+    lightlink_poll_commands("apm", &App::lightlink_command_handler, this);
+}
+
 void App::tick()
 {
     const int64_t wall = wall_now_ms();
@@ -605,6 +682,8 @@ void App::tick()
         hardware_ = hardware_monitor_read();
         accumulate_session_temps();
         refresh_ui();
+        poll_lightlink_commands();
+        publish_lightlink_state();
     }
 
     if (wall - last_tooltip_ms_ >= 1000) {
@@ -780,6 +859,23 @@ void App::update_fps()
     fps_ = reading.fps;
 }
 
+void App::run_as_admin()
+{
+    if (elevated_)
+        return;
+    DWORD error = 0;
+    if (relaunch_as_admin(start_minimized_, &error)) {
+        request_quit();
+        return;
+    }
+    if (error != ERROR_CANCELLED) {
+        const std::wstring message =
+            L"LightAPM could not relaunch as administrator (Windows error " +
+            std::to_wstring(error) + L").";
+        MessageBoxW(main_window_.hwnd(), message.c_str(), L"LightAPM", MB_ICONERROR | MB_OK);
+    }
+}
+
 bool App::confirm_relaunch_as_admin()
 {
     const int choice = MessageBoxW(
@@ -863,6 +959,7 @@ void App::set_overlay_item_enabled(OverlayItem item, bool enabled)
 void App::set_startup(bool enabled)
 {
     startup_set(enabled);
+    startup_cache_valid_ = false;
     refresh_ui();
 }
 
@@ -1075,12 +1172,15 @@ void App::show_quick_panel()
         tick();
         refresh_ui();
     };
+    cb.run_as_admin = [this]() { run_as_admin(); };
     tick();
     quick_panel_open_ = true;
     hardware_monitor_set_active(true);
     const int dpi = static_cast<int>(GetDpiForWindow(main_window_.hwnd()));
+    const HICON panel_icon =
+        icon_panel_ ? icon_panel_ : (icon_big_ ? icon_big_ : icon_small_);
     const TrayPanelRow choice =
-        show_tray_panel(theme_, icon_small_ ? icon_small_ : icon_big_, dpi > 0 ? dpi : 96, cb);
+        show_tray_panel(theme_, panel_icon, dpi > 0 ? dpi : 96, cb);
     quick_panel_open_ = false;
     if (quitting_)
         return;
@@ -1104,6 +1204,7 @@ TrayPanelState App::tray_panel_state() const
     out.gpu_temp_available = hardware_.gpu_temp_available;
     out.gpu_temp_deci_c = hardware_.gpu_temp_deci_c;
     out.overlay_visible = settings_.overlay_visible;
+    out.elevated = elevated_;
     out.can_reset = session_active_;
     if (pawnio_driver_ready()) {
         out.sensor_kind = 1;

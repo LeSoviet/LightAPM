@@ -21,7 +21,7 @@ class MainWindow {
 public:
     static constexpr const wchar_t* kClassName = L"LightAPM.MainWindow";
     static constexpr int kLogicalWidth = 600;
-    static constexpr int kLogicalHeight = 828;
+    static constexpr int kLogicalHeight = 872;
 
     void create(App* app, HINSTANCE instance);
     void destroy();
@@ -54,6 +54,7 @@ private:
         ID_TAB_NOW,
         ID_TAB_HISTORY,
         ID_IDLE_TIMEOUT,
+        ID_ADMIN,
         ID_HISTORY_DELETE,
         ID_OVERLAY_TOGGLE_BASE = 100,
         ID_OVERLAY_UP_BASE = 130,
@@ -162,6 +163,11 @@ private:
     bool has_draw_state_ = false;
     DrawState last_draw_state_;
     mutable RecordsSummary last_records_summary_;
+    // Cache key for last_records_summary_: records_summarize is O(history)
+    // with allocations + mktime per record; history only changes on save.
+    mutable size_t records_cache_size_ = static_cast<size_t>(-1);
+    mutable int records_cache_today_ = 0;
+    mutable bool records_cache_valid_ = false;
 
     UiFont font_big_;
     UiFont font_record_;
@@ -199,6 +205,7 @@ private:
     RECT rc_opacity_hit_{};
     RECT rc_scale_hit_{};
     RECT rc_idle_timeout_{};
+    RECT rc_admin_{};
     RECT rc_history_summary_{};
     RECT rc_history_list_{};
     RECT rc_history_detail_{};

@@ -17,6 +17,7 @@ enum PanelHit {
     kHitNone = -1,
     kRowOpen = 1,
     kRowRefresh = 2,
+    kRowAdmin = 3,
     kHitOverlay = 10,
     kHitReset = 11,
     kHitConfirmYes = 12,
@@ -73,6 +74,7 @@ bool point_in(const RECT& r, POINT pt)
 
 struct PanelState {
     HWND hwnd = nullptr;
+    Canvas canvas; // reused across paints (was a fresh Canvas per paint)
     Theme theme;
     PanelFonts fonts;
     HICON icon = nullptr;
@@ -114,7 +116,7 @@ struct PanelState {
     RECT rc_reset{};
     RECT rc_confirm_yes{};
     RECT rc_confirm_no{};
-    RECT rc_rows[2]{};
+    RECT rc_rows[3]{};
 
     int s(int v) const { return MulDiv(v, dpi, 96); }
 };
@@ -135,7 +137,8 @@ bool same_snapshot(const TrayPanelState& a, const TrayPanelState& b)
            a.cpu_temp_deci_c == b.cpu_temp_deci_c &&
            a.gpu_temp_available == b.gpu_temp_available &&
            a.gpu_temp_deci_c == b.gpu_temp_deci_c &&
-           a.overlay_visible == b.overlay_visible && a.can_reset == b.can_reset &&
+           a.overlay_visible == b.overlay_visible && a.elevated == b.elevated &&
+           a.can_reset == b.can_reset &&
            a.sensor_text == b.sensor_text && a.sensor_kind == b.sensor_kind &&
            a.sensor_installable == b.sensor_installable;
 }
@@ -211,7 +214,7 @@ void panel_layout(PanelState& st)
 
     // Action rows below the controls.
     int ry = st.rc_reset.bottom + st.s(10);
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 3; ++i) {
         st.rc_rows[i] = RECT{ pad - st.s(4), ry, st.width - pad + st.s(4), ry + st.s(38) };
         ry += st.s(38);
     }
@@ -261,6 +264,8 @@ int panel_hit(const PanelState& st, POINT pt)
         return kRowOpen;
     if (point_in(st.rc_rows[1], cp))
         return kRowRefresh;
+    if (!st.snap.elevated && point_in(st.rc_rows[2], cp))
+        return kRowAdmin;
     return kHitNone;
 }
 
@@ -288,20 +293,19 @@ void paint_panel(PanelState& st, HDC target, int w, int h)
 {
     const Theme& theme = st.theme;
     const PanelFonts& fonts = st.fonts;
-    Canvas c;
+    Canvas& c = st.canvas;
     if (!c.begin(target, w, h, theme.card, st.dpi))
         return;
     auto S = [&c](int v) { return c.s(v); };
     c.boxed(0, 0, w, h, S(12), theme.card, theme.border);
 
     const RECT tile = shifted(st, st.rc_tile);
-    c.round_fill(tile.left, tile.top, tile.right, tile.bottom, S(8), theme.accent);
     if (st.icon) {
-        const int isz = std::min(tile.right - tile.left, tile.bottom - tile.top) - S(12);
-        const int ix = tile.left + ((tile.right - tile.left) - isz) / 2;
-        const int iy = tile.top + ((tile.bottom - tile.top) - isz) / 2;
-        DrawIconEx(c.dc(), ix, iy, st.icon, isz, isz, 0, nullptr, DI_NORMAL);
+        DrawIconEx(c.dc(), tile.left, tile.top, st.icon, tile.right - tile.left,
+                   tile.bottom - tile.top, 0, nullptr, DI_NORMAL);
         c.sync_gdi();
+    } else {
+        c.round_fill(tile.left, tile.top, tile.right, tile.bottom, S(8), theme.accent);
     }
 
     c.text(fonts.body_strong, L"LightAPM", shifted(st, st.rc_header_title),
@@ -419,19 +423,23 @@ void paint_panel(PanelState& st, HDC target, int w, int h)
     }
 
     // Action rows.
-    static const wchar_t* const kRowLabels[2] = { L"Open LightAPM", L"Refresh" };
-    static const wchar_t* const kRowGlyphs[2] = { L"\uE8A7", L"\uE72C" };
-    const int row_ids[2] = { kRowOpen, kRowRefresh };
-    for (int i = 0; i < 2; ++i) {
+    static const wchar_t* const kRowLabels[3] = {
+        L"Open LightAPM", L"Refresh", L"Run as administrator" };
+    static const wchar_t* const kRowGlyphs[3] = { L"\uE8A7", L"\uE72C", L"\uE7EF" };
+    const int row_ids[3] = { kRowOpen, kRowRefresh, kRowAdmin };
+    for (int i = 0; i < 3; ++i) {
         const RECT r = shifted(st, st.rc_rows[i]);
-        const bool hot = st.hover == row_ids[i];
+        const bool admin_status = i == 2 && st.snap.elevated;
+        const bool hot = !admin_status && st.hover == row_ids[i];
         if (hot) {
             c.round_fill(r.left, r.top + S(1), r.right, r.bottom - S(1), S(6), theme.hover);
         }
-        c.text(fonts.icons, kRowGlyphs[i],
+        const wchar_t* label = admin_status ? L"Running as administrator" : kRowLabels[i];
+        const wchar_t* glyph = admin_status ? L"\uE73E" : kRowGlyphs[i];
+        c.text(fonts.icons, glyph,
                RECT{ r.left + S(10), r.top, r.left + S(34), r.bottom }, DT_CENTER | DT_NOPREFIX,
-               theme.text2);
-        c.text(fonts.body, kRowLabels[i],
+               admin_status ? theme.accent : theme.text2);
+        c.text(fonts.body, label,
                RECT{ r.left + S(40), r.top, r.right - S(10), r.bottom },
                DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX, theme.text);
     }
@@ -480,6 +488,12 @@ void activate_hit(PanelState& st, int hit)
         if (st.cb.refresh)
             st.cb.refresh();
         break;
+    case kRowAdmin:
+        if (!st.snap.elevated && st.cb.run_as_admin) {
+            st.cb.run_as_admin();
+            close_panel(st);
+        }
+        return;
     default:
         return;
     }

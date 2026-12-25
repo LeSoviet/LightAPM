@@ -14,9 +14,10 @@
 #include "theme.h"
 
 // Compact tray quick panel: session APM, CPU/GPU temperatures, sensor state,
-// overlay toggle, session reset (inline confirmation) and Open / Refresh rows.
-// Advanced settings stay in the main window. Drawn with the app Theme and
-// closed on outside click, deactivation, capture loss, Escape or WM_CLOSE.
+// overlay toggle, session reset (inline confirmation) and Open / Refresh /
+// Run as administrator rows. Advanced settings stay in the main window. Drawn
+// with the app Theme and closed on outside click, deactivation, capture loss,
+// Escape or WM_CLOSE.
 
 struct TrayPanelState {
     int apm = 0;
@@ -31,6 +32,7 @@ struct TrayPanelState {
     bool gpu_temp_available = false;
     int gpu_temp_deci_c = 0;
     bool overlay_visible = false;
+    bool elevated = false;
     bool can_reset = false;
     std::wstring sensor_text;
     int sensor_kind = 0; // 0 neutral, 1 good/accent, 2 warning
@@ -43,6 +45,7 @@ struct TrayPanelCallbacks {
     std::function<void()> reset_session;
     std::function<void()> install_sensor;
     std::function<void()> refresh;
+    std::function<void()> run_as_admin;
 };
 
 enum class TrayPanelRow {
