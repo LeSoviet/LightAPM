@@ -1,5 +1,7 @@
 @echo off
 setlocal
+set "SKIP_TESTS="
+if "%~1"=="skip-tests" set "SKIP_TESTS=1"
 for %%I in ("%~dp0..") do set "ROOT=%%~fI"
 if not exist "%ROOT%\build" mkdir "%ROOT%\build"
 
@@ -42,6 +44,8 @@ g++ %CXXFLAGS% -municode -mwindows -specs="%ROOT%\scripts\no-default-manifest.sp
   -lgdiplus -ldwrite -lgdi32 -luser32 -lshell32 -ladvapi32 -lole32 -loleaut32 -luuid -lpdh -ldxgi
 if errorlevel 1 (popd & exit /b 1)
 
+if defined SKIP_TESTS (popd & goto :done)
+
 g++ %CXXFLAGS% -o "build\LightAPM-tests.exe" ^
   "src\tests\test_main.cpp" ^
   "src\core\apm_engine.cpp" ^
@@ -73,4 +77,5 @@ g++ %CXXFLAGS% -municode -mwindows -specs="%ROOT%\scripts\no-default-manifest.sp
 if errorlevel 1 (popd & exit /b 1)
 popd
 
+:done
 echo BUILD_OK

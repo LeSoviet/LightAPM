@@ -25,10 +25,11 @@ description: 'Prepare and publish a LightAPM release - bump version, build, test
    - `git status` only contains intended release changes; no build artifacts, personal paths or test data.
 4. **Commit, tag and publish** (only when explicitly requested):
    ```powershell
-   git add -A
+   git status --porcelain   # must list ONLY the intended release paths; stop and sort out anything else first
+   git add src\app_version.h src\setup\setup.manifest   # plus any other intended release files, listed explicitly — never `git add -A`
    git commit -m "chore(release): v<version>"   # Conventional Commits, English, imperative, lowercase
    git tag v<version>
-   git push origin main
+   git push origin main   # explicit release request authorizes the direct-to-main push (exception to the branch-first git rule)
    git push origin v<version>
    ```
    Pushing the `v<version>` tag runs `.github\workflows\release.yml`: it rebuilds with MSYS2 UCRT64, runs the tests, checks the tag matches `src\app_version.h`, packages `LightAPM-v<version>-win64.zip` + `.sha256`, attests provenance and creates the GitHub release with generated notes. Confirm the workflow succeeds:

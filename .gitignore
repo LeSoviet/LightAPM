@@ -1,13 +1,22 @@
 build/
 dist/
-*.res
 *.o
 *.obj
 *.pdb
 *.ilk
+*.res
+*.lib
+*.exp
 *.exe
+*.dll
 *.zip
 *.sha256
+*.log
+*.raw
+.vs/
+*.user
+Thumbs.db
+Desktop.ini
 
 # Embedded signed PawnIO installer resource (see resources/PAWNIO-NOTICE.txt)
 !resources/PawnIO_setup.exe
