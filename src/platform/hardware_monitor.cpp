@@ -348,6 +348,8 @@ private:
     void close_pdh();
     void init_pdh();
     bool collect_gpu_counters(std::uint64_t now_ms);
+    bool fetch_pdh_items(PDH_HCOUNTER counter, PDH_FMT_COUNTERVALUE_ITEM_W** items_out,
+                         DWORD* item_count_out);
     bool read_gpu_usage(int& percent_out);
     bool init_vram_total(std::uint64_t now_ms);
     bool read_gpu_vram_usage(std::uint64_t now_ms, int& percent_out);
@@ -601,27 +603,67 @@ bool HardwareCollector::collect_gpu_counters(std::uint64_t now_ms)
     return true;
 }
 
+bool HardwareCollector::fetch_pdh_items(PDH_HCOUNTER counter,
+                                        PDH_FMT_COUNTERVALUE_ITEM_W** items_out,
+                                        DWORD* item_count_out)
+{
+    if (!counter)
+        return false;
+    const DWORD format = PDH_FMT_DOUBLE | PDH_FMT_NOCAP100;
+    /* Reuse pdh_buffer_ across samples: only the sizing call on the first
+       use (or a PDH_MORE_DATA growth) touches the allocation, and resize()
+       value-initializes just the new words instead of zero-filling the
+       whole buffer on every sample. Callers must finish with the returned
+       items before the next fetch (entries are views into this buffer). */
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        DWORD buffer_size = static_cast<DWORD>(pdh_buffer_.size() * sizeof(std::uint64_t));
+        DWORD item_count = 0;
+        PDH_STATUS status = ERROR_SUCCESS;
+        if (buffer_size == 0) {
+            status = PdhGetFormattedCounterArrayW(counter, format, &buffer_size, &item_count,
+                                                   nullptr);
+            if (status != static_cast<PDH_STATUS>(PDH_MORE_DATA) || buffer_size == 0)
+                return false;
+        } else {
+            auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(pdh_buffer_.data());
+            status = PdhGetFormattedCounterArrayW(counter, format, &buffer_size, &item_count,
+                                                   items);
+            if (status == ERROR_SUCCESS && item_count > 0) {
+                *items_out = items;
+                *item_count_out = item_count;
+                return true;
+            }
+            if (status != static_cast<PDH_STATUS>(PDH_MORE_DATA) || buffer_size == 0)
+                return false;
+        }
+        const size_t words = (static_cast<size_t>(buffer_size) + sizeof(std::uint64_t) - 1) /
+                             sizeof(std::uint64_t);
+        if (words <= pdh_buffer_.size())
+            return false;
+        pdh_buffer_.resize(words);
+    }
+    return false;
+}
+
 bool HardwareCollector::read_gpu_usage(int& percent_out)
 {
     if (!gpu_usage_counter_)
         return false;
-    const DWORD format = PDH_FMT_DOUBLE | PDH_FMT_NOCAP100;
-    DWORD buffer_size = 0;
+    PDH_FMT_COUNTERVALUE_ITEM_W* items = nullptr;
     DWORD item_count = 0;
-    PDH_STATUS status = PdhGetFormattedCounterArrayW(gpu_usage_counter_, format, &buffer_size,
-                                                     &item_count, nullptr);
-    if (status != static_cast<PDH_STATUS>(PDH_MORE_DATA) || buffer_size == 0)
-        return false;
-    const size_t words = (static_cast<size_t>(buffer_size) + sizeof(std::uint64_t) - 1) /
-                         sizeof(std::uint64_t);
-    pdh_buffer_.assign(words, 0);
-    auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(pdh_buffer_.data());
-    status = PdhGetFormattedCounterArrayW(gpu_usage_counter_, format, &buffer_size, &item_count,
-                                          items);
-    if (status != ERROR_SUCCESS || item_count == 0)
+    if (!fetch_pdh_items(gpu_usage_counter_, &items, &item_count))
         return false;
 
-    std::map<std::wstring, double> per_engine;
+    /* Distinct engine types are few (3D, Copy, VideoDecode, ...): sum them
+       in a small stack array keyed by views into pdh_buffer_ instead of
+       allocating a std::map node + string key per instance per sample. */
+    struct EngineSum {
+        std::wstring_view key;
+        double total = 0.0;
+    };
+    EngineSum engines[64];
+    size_t engine_count = 0;
+    std::map<std::wstring, double> overflow; // only past 64 distinct engines
     for (DWORD i = 0; i < item_count; ++i) {
         const PDH_FMT_COUNTERVALUE_ITEM_W& item = items[i];
         if (!item.szName)
@@ -638,26 +680,42 @@ bool HardwareCollector::read_gpu_usage(int& percent_out)
         const wchar_t* raw = item.szName;
         const size_t length = wcslen(raw);
         const std::wstring_view name(raw, length);
-        std::wstring key;
+        std::wstring_view key = name;
         if (name.substr(0, 4) == L"pid_") {
             const size_t after_pid = name.find(L'_', 4);
             if (after_pid != std::wstring_view::npos) {
                 const size_t engtype = name.find(L"_engtype_", after_pid + 1);
+                const size_t key_start = after_pid + 1;
                 const size_t key_length =
-                    engtype == std::wstring_view::npos ? length : engtype;
-                key.assign(raw + after_pid + 1, key_length - (after_pid + 1));
-            } else {
-                key.assign(raw, length);
+                    engtype == std::wstring_view::npos ? length - key_start
+                                                       : engtype - key_start;
+                key = name.substr(key_start, key_length);
             }
-        } else {
-            key.assign(raw, length);
         }
-        per_engine[key] += value;
+        bool merged = false;
+        for (size_t j = 0; j < engine_count; ++j) {
+            if (engines[j].key == key) {
+                engines[j].total += value;
+                merged = true;
+                break;
+            }
+        }
+        if (merged)
+            continue;
+        if (engine_count < sizeof(engines) / sizeof(engines[0])) {
+            engines[engine_count].key = key;
+            engines[engine_count].total = value;
+            ++engine_count;
+        } else {
+            overflow[std::wstring(key)] += value;
+        }
     }
-    if (per_engine.empty())
+    if (engine_count == 0 && overflow.empty())
         return false;
     double busiest = 0.0;
-    for (const auto& entry : per_engine)
+    for (size_t j = 0; j < engine_count; ++j)
+        busiest = std::max(busiest, engines[j].total);
+    for (const auto& entry : overflow)
         busiest = std::max(busiest, entry.second);
     if (!std::isfinite(busiest))
         return false;
@@ -714,20 +772,9 @@ bool HardwareCollector::read_gpu_vram_usage(std::uint64_t now_ms, int& percent_o
 {
     if (!gpu_memory_counter_ || !init_vram_total(now_ms))
         return false;
-    const DWORD format = PDH_FMT_DOUBLE | PDH_FMT_NOCAP100;
-    DWORD buffer_size = 0;
+    PDH_FMT_COUNTERVALUE_ITEM_W* items = nullptr;
     DWORD item_count = 0;
-    PDH_STATUS status = PdhGetFormattedCounterArrayW(gpu_memory_counter_, format, &buffer_size,
-                                                     &item_count, nullptr);
-    if (status != static_cast<PDH_STATUS>(PDH_MORE_DATA) || buffer_size == 0)
-        return false;
-    const size_t words = (static_cast<size_t>(buffer_size) + sizeof(std::uint64_t) - 1) /
-                         sizeof(std::uint64_t);
-    pdh_buffer_.assign(words, 0);
-    auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(pdh_buffer_.data());
-    status = PdhGetFormattedCounterArrayW(gpu_memory_counter_, format, &buffer_size, &item_count,
-                                          items);
-    if (status != ERROR_SUCCESS || item_count == 0)
+    if (!fetch_pdh_items(gpu_memory_counter_, &items, &item_count))
         return false;
 
     double used_bytes = 0.0;
@@ -1147,6 +1194,7 @@ DWORD WINAPI monitor_worker(LPVOID)
             }
             HardwareReading reading;
             collector.sample(reading);
+            reading.sampled_tick_ms = GetTickCount64();
             {
                 std::lock_guard<std::mutex> lock(g_snapshot_mutex);
                 g_snapshot = reading;

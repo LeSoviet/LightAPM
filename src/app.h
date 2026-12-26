@@ -116,6 +116,7 @@ private:
     void handle_lightlink_command(const char* cmd);
     static void lightlink_command_handler(const char* cmd, const char* arg, void* user);
     void update_fps();
+    void sync_fps_monitor_with_overlay();
     bool confirm_relaunch_as_admin();
     void archive_current(bool force_save = false);
     void update_active_record();

@@ -17,6 +17,15 @@ static char g_link_dir[MAX_PATH];
 static char g_state_dir[MAX_PATH];
 static volatile LONG g_cmd_counter = 0;
 
+/* Dirty-check cache for the last published body (fields only, without the
+   volatile header lines): publishing the same state again only rewrites the
+   file as a heartbeat once this interval has elapsed since the last write. */
+#define LL_HEARTBEAT_MS 2000LL
+static char g_last_key[LIGHTLINK_KEY_MAX];
+static char g_last_serial[LIGHTLINK_MAX_STATE_BYTES];
+static ULONGLONG g_last_publish_tick_ms = 0;
+static int g_last_valid = 0;
+
 static void ll_copy(char* dst, size_t cap, const char* src)
 {
     size_t n;
@@ -228,8 +237,12 @@ int lightlink_publish(const char* app_key, const LightLinkState* state)
 {
     char path[MAX_PATH];
     char tmp[MAX_PATH];
+    char header[128];
     char* buf;
     size_t used = 0;
+    size_t header_used;
+    long long now;
+    ULONGLONG tick_now;
     int i, ok;
     HANDLE file;
     DWORD written = 0;
@@ -240,9 +253,7 @@ int lightlink_publish(const char* app_key, const LightLinkState* state)
     buf = (char*)malloc(LIGHTLINK_MAX_STATE_BYTES);
     if (!buf)
         return 0;
-    used += (size_t)snprintf(buf + used, LIGHTLINK_MAX_STATE_BYTES - used,
-                             "version=%d\napp=%s\npid=%lu\nupdated=%lld\n", LIGHTLINK_VERSION, app_key,
-                             (unsigned long)GetCurrentProcessId(), lightlink_now_ms());
+    buf[0] = '\0';
     for (i = 0; i < state->count && used + LIGHTLINK_KEY_MAX + LIGHTLINK_VALUE_MAX + 4 < LIGHTLINK_MAX_STATE_BYTES;
          ++i) {
         if (!ll_valid_key(state->fields[i].key) || ll_is_reserved(state->fields[i].key))
@@ -250,6 +261,20 @@ int lightlink_publish(const char* app_key, const LightLinkState* state)
         used += (size_t)snprintf(buf + used, LIGHTLINK_MAX_STATE_BYTES - used, "%s=%s\n",
                                  state->fields[i].key, state->fields[i].value);
     }
+    now = lightlink_now_ms();
+    /* Heartbeat gating uses the monotonic tick clock, not the wall clock
+       above (which only stamps the header and can jump). */
+    tick_now = GetTickCount64();
+    /* Unchanged state: skip the write entirely until the heartbeat is due;
+       the snapshot already on disk stays valid in the meantime. */
+    if (g_last_valid && strcmp(g_last_key, app_key) == 0 && strcmp(g_last_serial, buf) == 0 &&
+        tick_now - g_last_publish_tick_ms < (ULONGLONG)LL_HEARTBEAT_MS) {
+        free(buf);
+        return 1;
+    }
+    header_used = (size_t)snprintf(header, sizeof(header),
+                                   "version=%d\napp=%s\npid=%lu\nupdated=%lld\n", LIGHTLINK_VERSION,
+                                   app_key, (unsigned long)GetCurrentProcessId(), now);
     if (!ll_join3(path, sizeof(path), g_state_dir, "\\", app_key) ||
         !ll_join3(path, sizeof(path), path, ".state", "")) {
         free(buf);
@@ -268,17 +293,25 @@ int lightlink_publish(const char* app_key, const LightLinkState* state)
         free(buf);
         return 0;
     }
-    ok = WriteFile(file, buf, (DWORD)used, &written, NULL) && written == (DWORD)used;
+    ok = WriteFile(file, header, (DWORD)header_used, &written, NULL) &&
+         written == (DWORD)header_used &&
+         WriteFile(file, buf, (DWORD)used, &written, NULL) && written == (DWORD)used;
     CloseHandle(file);
-    free(buf);
     if (!ok) {
+        free(buf);
         DeleteFileA(tmp);
         return 0;
     }
     if (!MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        free(buf);
         DeleteFileA(tmp);
         return 0;
     }
+    ll_copy(g_last_key, sizeof(g_last_key), app_key);
+    ll_copy(g_last_serial, sizeof(g_last_serial), buf);
+    g_last_publish_tick_ms = GetTickCount64();
+    g_last_valid = 1;
+    free(buf);
     return 1;
 }
 

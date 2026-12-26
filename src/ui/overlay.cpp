@@ -146,6 +146,7 @@ void Overlay::destroy()
         DestroyWindow(hwnd_);
     hwnd_ = nullptr;
     dragging_ = false;
+    release_surface_cache();
     reset_cache();
 }
 
@@ -164,6 +165,82 @@ void Overlay::reset_cache()
     last_hw_ = HardwareReading{};
     last_dpi_ = -1;
     last_work_ = RECT{};
+}
+
+bool Overlay::ensure_surface_cache(int width, int height)
+{
+    if (memory_dc_ && dib_ && bits_ && mask_dc_ && mask_dib_ && mask_bits_ && text_target_ &&
+        surface_width_ == width && surface_height_ == height)
+        return true;
+
+    release_surface_cache();
+    HDC screen = GetDC(nullptr);
+    if (!screen)
+        return false;
+
+    BITMAPINFO bitmap_info{};
+    bitmap_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bitmap_info.bmiHeader.biWidth = width;
+    bitmap_info.bmiHeader.biHeight = -height;
+    bitmap_info.bmiHeader.biPlanes = 1;
+    bitmap_info.bmiHeader.biBitCount = 32;
+    bitmap_info.bmiHeader.biCompression = BI_RGB;
+
+    memory_dc_ = CreateCompatibleDC(screen);
+    if (memory_dc_)
+        dib_ = CreateDIBSection(screen, &bitmap_info, DIB_RGB_COLORS, &bits_, nullptr, 0);
+    if (memory_dc_ && dib_ && bits_)
+        old_bitmap_ = SelectObject(memory_dc_, dib_);
+
+    mask_dc_ = CreateCompatibleDC(screen);
+    if (mask_dc_)
+        mask_dib_ = CreateDIBSection(screen, &bitmap_info, DIB_RGB_COLORS, &mask_bits_, nullptr, 0);
+    if (mask_dc_ && mask_dib_ && mask_bits_) {
+        old_mask_bitmap_ = SelectObject(mask_dc_, mask_dib_);
+        text_target_ = text_create_render_target(mask_dc_, width, height);
+    }
+
+    ReleaseDC(nullptr, screen);
+    if (!memory_dc_ || !dib_ || !bits_ || !mask_dc_ || !mask_dib_ || !mask_bits_ ||
+        !text_target_) {
+        release_surface_cache();
+        return false;
+    }
+    surface_width_ = width;
+    surface_height_ = height;
+    return true;
+}
+
+void Overlay::release_surface_cache()
+{
+    if (text_target_) {
+        text_release_render_target(text_target_);
+        text_target_ = nullptr;
+    }
+    if (mask_dc_) {
+        if (old_mask_bitmap_)
+            SelectObject(mask_dc_, old_mask_bitmap_);
+        if (mask_dib_)
+            DeleteObject(mask_dib_);
+        DeleteDC(mask_dc_);
+    }
+    mask_dc_ = nullptr;
+    mask_dib_ = nullptr;
+    old_mask_bitmap_ = nullptr;
+    mask_bits_ = nullptr;
+    if (memory_dc_) {
+        if (old_bitmap_)
+            SelectObject(memory_dc_, old_bitmap_);
+        if (dib_)
+            DeleteObject(dib_);
+        DeleteDC(memory_dc_);
+    }
+    memory_dc_ = nullptr;
+    dib_ = nullptr;
+    old_bitmap_ = nullptr;
+    bits_ = nullptr;
+    surface_width_ = 0;
+    surface_height_ = 0;
 }
 
 void Overlay::apply_state()
@@ -520,28 +597,10 @@ void Overlay::render()
         y = clamp_y(y);
     }
 
-    HDC screen = GetDC(nullptr);
-    HDC memory = CreateCompatibleDC(screen);
-    BITMAPINFO bitmap_info{};
-    bitmap_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bitmap_info.bmiHeader.biWidth = pixel_width;
-    bitmap_info.bmiHeader.biHeight = -pixel_height;
-    bitmap_info.bmiHeader.biPlanes = 1;
-    bitmap_info.bmiHeader.biBitCount = 32;
-    bitmap_info.bmiHeader.biCompression = BI_RGB;
-
-    void* bits = nullptr;
-    HBITMAP dib = CreateDIBSection(screen, &bitmap_info, DIB_RGB_COLORS, &bits, nullptr, 0);
-    if (!memory || !dib || !bits) {
-        if (dib)
-            DeleteObject(dib);
-        if (memory)
-            DeleteDC(memory);
-        ReleaseDC(nullptr, screen);
+    if (!ensure_surface_cache(pixel_width, pixel_height))
         return;
-    }
-
-    HGDIOBJ old_bitmap = SelectObject(memory, dib);
+    HDC screen = GetDC(nullptr);
+    uint32_t* bits = static_cast<uint32_t*>(bits_);
     std::memset(bits, 0, static_cast<size_t>(pixel_width) * pixel_height * 4);
 
     if (box_mode) {
@@ -561,14 +620,10 @@ void Overlay::render()
     /* DirectWrite renders grayscale-antialiased glyphs into a black mask DIB;
        each glyph gets a black outline for a Dota netgraph-style legibility
        without a background panel. */
-    void* mask_bits = nullptr;
-    HBITMAP mask_dib = CreateDIBSection(screen, &bitmap_info, DIB_RGB_COLORS,
-                                        &mask_bits, nullptr, 0);
-    HDC mask_dc = mask_dib ? CreateCompatibleDC(screen) : nullptr;
+    uint32_t* mask_bits = static_cast<uint32_t*>(mask_bits_);
+    HDC mask_dc = mask_dc_;
     if (mask_dc && mask_bits) {
-        HGDIOBJ old_mask = SelectObject(mask_dc, mask_dib);
-        IDWriteBitmapRenderTarget* text_target =
-            text_create_render_target(mask_dc, pixel_width, pixel_height);
+        IDWriteBitmapRenderTarget* text_target = text_target_;
         if (text_target) {
             const int outline_radius =
                 std::max(1, static_cast<int>(std::lround(scale)));
@@ -679,13 +734,8 @@ void Overlay::render()
                                    segment.value_slot_width, row_height, DT_RIGHT | DT_VCENTER,
                                    RGB(255, 255, 255), segment.value_alpha);
             }
-            text_release_render_target(text_target);
         }
-        SelectObject(mask_dc, old_mask);
-        DeleteDC(mask_dc);
     }
-    if (mask_dib)
-        DeleteObject(mask_dib);
     GdiFlush();
 
     POINT destination{ x, y };
@@ -696,11 +746,9 @@ void Overlay::render()
     blend.BlendFlags = 0;
     blend.SourceConstantAlpha = 255;
     blend.AlphaFormat = AC_SRC_ALPHA;
-    UpdateLayeredWindow(hwnd_, screen, &destination, &size, memory, &source, 0, &blend, ULW_ALPHA);
+    UpdateLayeredWindow(hwnd_, screen, &destination, &size, memory_dc_, &source, 0, &blend,
+                        ULW_ALPHA);
 
-    SelectObject(memory, old_bitmap);
-    DeleteObject(dib);
-    DeleteDC(memory);
     ReleaseDC(nullptr, screen);
 
     rendered_ = true;

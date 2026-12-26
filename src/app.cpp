@@ -28,6 +28,7 @@ constexpr UINT_PTR kTickTimerId = 1;
 constexpr UINT kTickIntervalMs = 100;
 constexpr int64_t kUiRefreshIntervalMs = static_cast<int64_t>(kRefreshIntervalMs);
 constexpr int64_t kSessionCheckpointIntervalMs = 30000;
+constexpr ULONGLONG kHardwareSnapshotMaxAgeMs = 5000;
 
 std::wstring executable_path()
 {
@@ -296,6 +297,12 @@ bool App::init(HINSTANCE instance, bool start_minimized, bool start_silent, bool
         if (fps_monitor_start()) {
             if (!fps_task_matches_current_exe())
                 fps_task_ensure_installed();
+            /* Hidden overlay: this start only established that ETW is
+               reachable (and registered the task above); do not trace a
+               reading nobody displays. Showing the overlay starts the
+               monitor via sync_fps_monitor_with_overlay(). */
+            if (!settings_.overlay_visible)
+                fps_monitor_stop();
         } else if (fps_monitor_last_error() == ERROR_ACCESS_DENIED) {
             /* Only access denied is a permissions problem worth asking about;
                --minimized/--silent startup stays quiet and keeps the toggle. */
@@ -316,7 +323,7 @@ bool App::init(HINSTANCE instance, bool start_minimized, bool start_silent, bool
                 // relaunch at that moment, and any elevated run registers
                 // the task for this exe.
             }
-        } else if (!start_minimized_ && !silent_) {
+        } else if (settings_.overlay_visible && !start_minimized_ && !silent_) {
             const DWORD error = fps_monitor_last_error();
             const std::wstring message = fps_start_error_text(error);
             MessageBoxW(main_window_.hwnd(), message.c_str(), L"LightAPM",
@@ -645,19 +652,31 @@ void App::publish_lightlink_state()
     lightlink_state_set_int(&state, "fps", fps_available_ ? fps_ : 0);
     lightlink_state_set_int(&state, "keys", static_cast<long long>(stats_.total_keys));
     lightlink_state_set_int(&state, "clicks", static_cast<long long>(stats_.total_clicks));
+    /* Same gate that keeps the hardware worker sampling in tick(): when no
+       consumer needs hardware data the worker idles and hardware_ retains
+       its last snapshot, which must not be published as live. A snapshot
+       older than the max age is stale for the same reason. */
+    const bool hardware_needed =
+        main_window_.is_visible() || quick_panel_open_ || session_active_ ||
+        (settings_.overlay_visible && overlay_uses_hardware(settings_.overlay_layout));
+    const bool hardware_live =
+        hardware_needed && hardware_.sampled_tick_ms != 0 &&
+        GetTickCount64() - hardware_.sampled_tick_ms <= kHardwareSnapshotMaxAgeMs;
     lightlink_state_set_int(&state, "cpu_temp_deci",
-                            hardware_.cpu_temp_available ? hardware_.cpu_temp_deci_c : -1);
+                            hardware_live && hardware_.cpu_temp_available
+                                ? hardware_.cpu_temp_deci_c
+                                : -1);
     lightlink_state_set_int(&state, "gpu_temp_deci",
-                            hardware_.gpu_temp_available ? hardware_.gpu_temp_deci_c : -1);
-    int sensor_state = 0;
+                            hardware_live && hardware_.gpu_temp_available
+                                ? hardware_.gpu_temp_deci_c
+                                : -1);
+    /* Derived from driver readiness/support only, never from a retained
+       fallback temperature that may no longer be sampled. */
+    int sensor_state = 3;
     if (pawnio_driver_ready())
         sensor_state = 1;
     else if (!pawnio_cpu_supported())
         sensor_state = 0;
-    else if (hardware_.cpu_temp_available)
-        sensor_state = 2;
-    else
-        sensor_state = 3;
     lightlink_state_set_int(&state, "sensor_state", sensor_state);
     lightlink_state_set_int(&state, "session_seconds",
                             session_active_ ? static_cast<long long>(session_now_ms_ / 1000) : 0);
@@ -779,11 +798,13 @@ void App::tick()
     if (last_ui_refresh_ms_ == 0 || wall - last_ui_refresh_ms_ >= kUiRefreshIntervalMs) {
         last_ui_refresh_ms_ = wall;
         update_fps();
-        // The suite reads temps/sensor from the LightLink state whenever its
-        // APM page is open, including while this instance is silent or
-        // tray-hidden, so sampling stays on once the link is up.
+        // Only real consumers keep the worker sampling: a visible main
+        // window or quick panel, an active session (per-session temps), or a
+        // visible overlay with hardware items. silent_/link_ok_ must not
+        // force 4 Hz sampling on their own; the suite then reads the last
+        // published LightLink snapshot instead.
         const bool hardware_needed =
-            main_window_.is_visible() || quick_panel_open_ || session_active_ || silent_ || link_ok_ ||
+            main_window_.is_visible() || quick_panel_open_ || session_active_ ||
             (settings_.overlay_visible && overlay_uses_hardware(settings_.overlay_layout));
         hardware_monitor_set_active(hardware_needed);
         hardware_ = hardware_monitor_read();
@@ -827,6 +848,7 @@ void App::toggle_pause()
 void App::toggle_overlay()
 {
     settings_.overlay_visible = !settings_.overlay_visible;
+    sync_fps_monitor_with_overlay();
     overlay_.apply_state();
     save_settings_now();
     refresh_ui();
@@ -945,6 +967,33 @@ void App::install_cpu_sensor_driver()
     refresh_ui();
 }
 
+void App::sync_fps_monitor_with_overlay()
+{
+    const bool wanted = settings_.overlay_visible &&
+                        overlay_item_enabled(settings_.overlay_layout, OverlayItem::Fps);
+    if (!wanted) {
+        if (fps_monitor_active()) {
+            fps_monitor_stop();
+            fps_available_ = false;
+            fps_ = 0;
+        }
+        return;
+    }
+    /* A mere visibility toggle never prompts: when the direct start is
+       denied and the elevated task is registered for this exe, hand off to
+       it silently (same flow as explicitly enabling the FPS item). Without
+       a registered task the monitor simply stays inactive and update_fps()
+       reports the reading as unavailable. */
+    if (!fps_monitor_active() && !fps_monitor_start() &&
+        fps_monitor_last_error() == ERROR_ACCESS_DENIED && fps_task_matches_current_exe()) {
+        AllowSetForegroundWindow(ASFW_ANY);
+        if (fps_task_run()) {
+            request_quit();
+            return;
+        }
+    }
+}
+
 void App::update_fps()
 {
     if (!fps_monitor_active()) {
@@ -1029,6 +1078,15 @@ void App::set_overlay_item_enabled(OverlayItem item, bool enabled)
         }
         overlay_layout_set_enabled(settings_.overlay_layout, OverlayItem::Fps, true);
         save_settings_now();
+        if (!settings_.overlay_visible) {
+            /* Enabling the item while the overlay is hidden must not start
+               ETW (or prompt to elevate) for a reading nobody displays;
+               showing the overlay starts it via
+               sync_fps_monitor_with_overlay(). */
+            refresh_ui();
+            main_window_.refresh();
+            return;
+        }
         if (fps_monitor_start()) {
             if (!fps_task_matches_current_exe())
                 fps_task_ensure_installed();

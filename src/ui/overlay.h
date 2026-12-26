@@ -9,6 +9,8 @@
 #include "hardware_monitor.h"
 #include "overlay_layout.h"
 
+struct IDWriteBitmapRenderTarget;
+
 class App;
 
 // Topmost, layered, borderless overlay drawn with GDI+ into a premultiplied
@@ -31,6 +33,8 @@ private:
     LRESULT handle(UINT msg, WPARAM wparam, LPARAM lparam);
     void render();
     void reset_cache();
+    bool ensure_surface_cache(int width, int height);
+    void release_surface_cache();
 
     App* app_ = nullptr;
     HWND hwnd_ = nullptr;
@@ -52,4 +56,20 @@ private:
     HardwareReading last_hw_{};
     int last_dpi_ = -1;
     RECT last_work_{}; // monitor work area at last render (refresh key)
+
+    // Cached render surfaces (main DIB + glyph mask DIB/DCs + DirectWrite
+    // render target), recreated only when the pixel size changes, like
+    // Canvas in gfx.cpp. bits_ is fully cleared per render; the mask is
+    // cleared per glyph box by draw_outlined_text.
+    HDC memory_dc_ = nullptr;
+    HBITMAP dib_ = nullptr;
+    HGDIOBJ old_bitmap_ = nullptr;
+    void* bits_ = nullptr;
+    HDC mask_dc_ = nullptr;
+    HBITMAP mask_dib_ = nullptr;
+    HGDIOBJ old_mask_bitmap_ = nullptr;
+    void* mask_bits_ = nullptr;
+    IDWriteBitmapRenderTarget* text_target_ = nullptr;
+    int surface_width_ = 0;
+    int surface_height_ = 0;
 };

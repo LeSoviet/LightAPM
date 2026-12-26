@@ -180,6 +180,30 @@ bool device_can_open()
     return true;
 }
 
+bool driver_ready_uncached()
+{
+    const int major = registry_pawnio_major();
+    if (major > 0)
+        return major >= 2;
+    return device_can_open();
+}
+
+/* pawnio_driver_ready() is polled at UI refresh and on the LightLink path
+   (4 Hz); the registry/device probe behind it is cached for 30 s. A
+   successful install refreshes the cache explicitly below. */
+constexpr ULONGLONG kDriverReadyCacheMs = 30000;
+bool g_driver_ready_cache = false;
+bool g_driver_ready_cache_valid = false;
+ULONGLONG g_driver_ready_cache_tick_ms = 0;
+
+bool driver_ready_refresh()
+{
+    g_driver_ready_cache = driver_ready_uncached();
+    g_driver_ready_cache_tick_ms = GetTickCount64();
+    g_driver_ready_cache_valid = true;
+    return g_driver_ready_cache;
+}
+
 bool write_resource_to_file(int id, const std::wstring& path)
 {
     const void* data = nullptr;
@@ -318,7 +342,8 @@ bool install_driver_impl(bool allow_elevate, std::wstring* error)
     }
     const bool ok = run_installer(path, !process_is_elevated(), error);
     DeleteFileW(path.c_str());
-    return ok && pawnio_driver_ready();
+    /* Bypass (and refresh) the 30 s cache: the installer just ran. */
+    return ok && driver_ready_refresh();
 }
 
 } // namespace
@@ -330,10 +355,10 @@ bool pawnio_cpu_supported()
 
 bool pawnio_driver_ready()
 {
-    const int major = registry_pawnio_major();
-    if (major > 0)
-        return major >= 2;
-    return device_can_open();
+    if (g_driver_ready_cache_valid &&
+        GetTickCount64() - g_driver_ready_cache_tick_ms < kDriverReadyCacheMs)
+        return g_driver_ready_cache;
+    return driver_ready_refresh();
 }
 
 bool pawnio_device_openable()

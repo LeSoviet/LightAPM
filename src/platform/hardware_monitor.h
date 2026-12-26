@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <tuple>
 
 // Live hardware readings polled on a background thread every 250 ms.
@@ -18,6 +19,10 @@ struct HardwareReading {
     int ram_usage_percent = 0;
     bool vram_usage_available = false;
     int vram_usage_percent = 0;
+    // GetTickCount64() when the worker published this snapshot (0 = never
+    // sampled). Excluded from operator== so an unchanged reading does not
+    // repaint consumers on every poll.
+    std::uint64_t sampled_tick_ms = 0;
 
     bool operator==(const HardwareReading& other) const
     {
