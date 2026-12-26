@@ -440,6 +440,34 @@ bool close_running_app()
     return stopped;
 }
 
+// (Re)creates the on-demand elevated task pointing at the just-installed
+// exe, so unelevated launches hand off to it without any UAC prompt —
+// including right after an update, instead of deleting the task and asking
+// for administrator rights again on the next visible launch.
+void create_scheduled_task(const std::wstring& exe)
+{
+    wchar_t sys[MAX_PATH] = L"";
+    const UINT n = GetSystemDirectoryW(sys, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH)
+        return;
+    const std::wstring schtasks = std::wstring(sys, n) + L"\\schtasks.exe";
+    if (GetFileAttributesW(schtasks.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return;
+    std::wstring cmd = L"\"" + schtasks + L"\" /Create /F /TN \"" + std::wstring(kScheduledTask) +
+                       L"\" /TR \"\\\"" + exe + L"\\\" --takeover\" /RL HIGHEST /IT /SC ONCE /ST 00:00";
+    std::vector<wchar_t> buffer(cmd.begin(), cmd.end());
+    buffer.push_back(L'\0');
+    STARTUPINFOW si = {};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi = {};
+    if (CreateProcessW(schtasks.c_str(), buffer.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
+                       nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 5000);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+}
+
 void delete_scheduled_task()
 {
     wchar_t sys[MAX_PATH] = L"";
@@ -512,9 +540,11 @@ bool install_product(const std::wstring& dir, bool create_desktop, bool create_s
         create_link(startmenu_lnk(), exe, dir, kAppDescription, exe);
     if (elevated_allowed_system) {
         update_run_value_if_present(exe);
-        // A task left over from an older install location would keep starting
-        // the old executable; the app recreates it on demand for this exe.
-        delete_scheduled_task();
+        // (Re)create the elevated task for this exe: a task left over from
+        // an older install location would keep starting the old executable,
+        // and deleting it would make the next visible launch ask for
+        // administrator rights again until an elevated run recreates it.
+        create_scheduled_task(exe);
         wchar_t date[16] = L"";
         SYSTEMTIME st{};
         GetLocalTime(&st);

@@ -309,12 +309,12 @@ bool App::init(HINSTANCE instance, bool start_minimized, bool start_silent, bool
                         return true;
                     }
                 }
-                if (confirm_relaunch_as_admin()) {
-                    request_quit();
-                    return true;
-                }
-                overlay_layout_set_enabled(settings_.overlay_layout, OverlayItem::Fps, false);
-                save_settings_now();
+                // No task registered for this exe (first portable run): stay
+                // quiet at startup and keep the toggle instead of asking for
+                // administrator rights on every launch. Explicitly enabling
+                // the FPS item in Overlay items still offers the elevated
+                // relaunch at that moment, and any elevated run registers
+                // the task for this exe.
             }
         } else if (!start_minimized_ && !silent_) {
             const DWORD error = fps_monitor_last_error();

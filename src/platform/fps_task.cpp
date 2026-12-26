@@ -275,7 +275,11 @@ bool fps_task_matches_current_exe()
                     BSTR arguments = nullptr;
                     if (SUCCEEDED(exec->get_Path(&path)) && path &&
                         SUCCEEDED(exec->get_Arguments(&arguments))) {
-                        const std::wstring task_path = take_bstr(path);
+                        std::wstring task_path = take_bstr(path);
+                        // Tasks created via schtasks.exe keep the exe path
+                        // quoted in the action command; compare unquoted.
+                        if (task_path.size() >= 2 && task_path.front() == L'"' && task_path.back() == L'"')
+                            task_path = task_path.substr(1, task_path.size() - 2);
                         path = nullptr;
                         const std::wstring task_arguments = take_bstr(arguments);
                         arguments = nullptr;
